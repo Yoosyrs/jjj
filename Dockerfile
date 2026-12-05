@@ -1,9 +1,13 @@
 FROM node:26-alpine AS build
 RUN apk upgrade --no-cache
 WORKDIR /app
-COPY . .
+COPY package.json package-lock.json ./
+COPY client/package.json ./client/package.json
 RUN npm install
 # The build needs dev dependencies; they are removed before the copy below.
+COPY server ./server
+COPY client ./client
+COPY tests ./tests
 RUN npm run build && npm prune --omit=dev
 FROM node:26-alpine
 # The date keys the build cache so this layer installs today's OS fixes; AppJet keeps it current on deploy.
