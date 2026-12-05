@@ -1,0 +1,31 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 512 512" width="512" height="512" role="img" aria-label="EntreDos">
+  <defs>
+    <linearGradient id="bg" x1="0" y1="0" x2="1" y2="1">
+      <stop offset="0" stop-color="#ff9ec4"/>
+      <stop offset="0.42" stop-color="#ff5f9e"/>
+      <stop offset="0.72" stop-color="#e0357d"/>
+      <stop offset="1" stop-color="#6d1b46"/>
+    </linearGradient>
+    <linearGradient id="heart" x1="0" y1="0" x2="1" y2="1">
+      <stop offset="0" stop-color="#ffffff"/>
+      <stop offset="0.55" stop-color="#fff2f8"/>
+      <stop offset="1" stop-color="#ffd9e8"/>
+    </linearGradient>
+    <radialGradient id="glow" cx="0.18" cy="0.12" r="0.75">
+      <stop offset="0" stop-color="#ffd0e2" stop-opacity="0.9"/>
+      <stop offset="1" stop-color="#ffd0e2" stop-opacity="0"/>
+    </radialGradient>
+    <filter id="soft" x="-40%" y="-40%" width="180%" height="180%">
+      <feDropShadow dx="0" dy="8" stdDeviation="10" flood-color="#4d0022" flood-opacity="0.38"/>
+    </filter>
+  </defs>
+  <rect width="512" height="512" rx="112" fill="url(#bg)"/>
+  <rect width="512" height="512" rx="112" fill="url(#glow)"/>
+  <g filter="url(#soft)">
+    <path fill="url(#heart)" d="M256 424S96 336 96 226c0-52 38-90 85-90 27 0 49 13 58 33 9-20 31-33 58-33 47 0 85 38 85 90 0 110-160 198-160 198z"/>
+    <path fill="#ff78aa" fill-opacity="0.2" d="M256 388s-102-66-102-130c0-36 26-62 58-62 18 0 34 8 45 24 11-16 27-24 45-24 32 0 58 26 58 62 0 64-104 130-104 130z"/>
+  </g>
+  <circle cx="126" cy="126" r="13" fill="#fff" fill-opacity="0.95"/>
+  <circle cx="372" cy="104" r="9" fill="#fff" fill-opacity="0.8"/>
+  <circle cx="396" cy="248" r="7" fill="#fff" fill-opacity="0.65"/>
+</svg>
