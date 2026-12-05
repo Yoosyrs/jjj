@@ -3,6 +3,15 @@ import { api } from '../api.js';
 import { useApp } from '../context.js';
 import { decryptText, encryptText } from '../crypto.js';
 import { animClass, animEmoji } from '../animations.js';
+import {
+  addSticker,
+  encodeSticker,
+  listStickers,
+  parseSticker,
+  removeSticker,
+  STICKER_COLORS,
+  STICKER_EMOJI,
+} from '../stickers.js';
 import { fileToDataUrl } from '../media.js';
 import { formatTime, initials } from '../utils.js';
 
@@ -35,6 +44,8 @@ async function decodeMessage(item, key) {
     }
     return { text: '', photo: raw, caption: '' };
   }
+  const sticker = parseSticker(raw);
+  if (sticker) return { text: '', sticker };
   return { text: raw };
 }
 
@@ -49,6 +60,11 @@ export default function Chat({ onCall }) {
   const [error, setError] = useState('');
   const [jump, setJump] = useState(false);
   const [viewer, setViewer] = useState(null);
+  const [stickersOpen, setStickersOpen] = useState(false);
+  const [myStickers, setMyStickers] = useState(() => listStickers(me.id));
+  const [newEmoji, setNewEmoji] = useState(STICKER_EMOJI[0]);
+  const [newLabel, setNewLabel] = useState('');
+  const [newColor, setNewColor] = useState(STICKER_COLORS[0]);
   const bodyRef = useRef(null);
   const bottomRef = useRef(null);
   const typingTimer = useRef(null);
@@ -189,6 +205,41 @@ export default function Chat({ onCall }) {
     await sendText(text);
   }
 
+  async function sendSticker(sticker) {
+    if (busy || !partner) return;
+    setBusy(true);
+    setError('');
+    const localId = `local-sticker-${Date.now()}`;
+    setMessages((prev) => [
+      ...prev,
+      { id: localId, mine: true, sticker, kind: 'text', createdAt: new Date().toISOString() },
+    ]);
+    try {
+      const { iv, ct } = await encryptText(cryptoKey, encodeSticker(sticker));
+      const saved = await api('/messages', { method: 'POST', body: { iv, ct } });
+      setMessages((prev) =>
+        prev.map((item) => (item.id === localId ? { ...item, id: saved.id, createdAt: saved.createdAt } : item)),
+      );
+    } catch (err) {
+      setMessages((prev) => prev.map((item) => (item.id === localId ? { ...item, failed: true } : item)));
+      setError(err.message);
+    } finally {
+      setBusy(false);
+    }
+  }
+
+  function createSticker(event) {
+    event.preventDefault();
+    const emoji = newEmoji.trim();
+    if (!emoji) {
+      setError('Elige un emoji para tu sticker.');
+      return;
+    }
+    setMyStickers(addSticker(me.id, { emoji, label: newLabel, color: newColor }));
+    setNewLabel('');
+    setError('');
+  }
+
   const pendingInvite = pair?.pendingInvite;
 
   return (
@@ -308,6 +359,19 @@ export default function Chat({ onCall }) {
                         <img src={message.photo} alt={message.caption || 'Foto enviada'} loading="lazy" />
                       </button>
                     ) : null}
+                    {message.sticker ? (
+                      <span
+                        className="msg__sticker"
+                        style={message.sticker.color ? { background: message.sticker.color } : undefined}
+                      >
+                        <span className="msg__sticker-emoji" aria-hidden="true">
+                          {message.sticker.emoji}
+                        </span>
+                        {message.sticker.label ? (
+                          <span className="msg__sticker-label">{message.sticker.label}</span>
+                        ) : null}
+                      </span>
+                    ) : null}
                     {message.text ? <p className="msg__text">{message.text}</p> : null}
                     <span className="msg__time">
                       {formatTime(message.createdAt)}
@@ -364,7 +428,115 @@ export default function Chat({ onCall }) {
         </div>
       ) : null}
 
+      {stickersOpen ? (
+        <section className="sticker-panel" aria-label="Stickers personalizados">
+          <div className="sticker-panel__head">
+            <b>Stickers personalizados</b>
+            <button
+              type="button"
+              className="icon-btn icon-btn--round"
+              onClick={() => setStickersOpen(false)}
+              aria-label="Cerrar stickers"
+            >
+              ✕
+            </button>
+          </div>
+          {myStickers.length ? (
+            <div className="sticker-grid">
+              {myStickers.map((sticker) => (
+                <div className="sticker-chip" key={sticker.id}>
+                  <button
+                    type="button"
+                    className="sticker-chip__send"
+                    style={sticker.color ? { background: sticker.color } : undefined}
+                    onClick={() => sendSticker(sticker)}
+                    disabled={!partner || busy}
+                    aria-label={`Enviar sticker ${sticker.label || sticker.emoji}`}
+                  >
+                    <span className="sticker-chip__emoji" aria-hidden="true">
+                      {sticker.emoji}
+                    </span>
+                    {sticker.label ? <span className="sticker-chip__label">{sticker.label}</span> : null}
+                  </button>
+                  <button
+                    type="button"
+                    className="sticker-chip__del"
+                    onClick={() => setMyStickers(removeSticker(me.id, sticker.id))}
+                    aria-label={`Borrar sticker ${sticker.label || sticker.emoji}`}
+                  >
+                    ✕
+                  </button>
+                </div>
+              ))}
+            </div>
+          ) : (
+            <p className="small muted">
+              Todavía no tienes stickers. Crea el primero: elige un emoji, ponle un texto y un color.
+            </p>
+          )}
+          <form className="sticker-form" onSubmit={createSticker}>
+            <div className="sticker-form__row">
+              <input
+                className="sticker-form__emoji"
+                value={newEmoji}
+                onChange={(event) => setNewEmoji(event.target.value)}
+                maxLength={8}
+                aria-label="Emoji del sticker"
+              />
+              <input
+                className="sticker-form__text"
+                value={newLabel}
+                onChange={(event) => setNewLabel(event.target.value)}
+                maxLength={24}
+                placeholder="Texto del sticker (opcional)"
+                aria-label="Texto del sticker"
+              />
+            </div>
+            <div className="sticker-form__row">
+              {STICKER_EMOJI.slice(0, 8).map((emoji) => (
+                <button
+                  key={emoji}
+                  type="button"
+                  className="sticker-emoji-opt"
+                  onClick={() => setNewEmoji(emoji)}
+                  aria-label={`Usar ${emoji}`}
+                >
+                  {emoji}
+                </button>
+              ))}
+            </div>
+            <div className="sticker-form__row">
+              {STICKER_COLORS.map((color) => (
+                <button
+                  key={color}
+                  type="button"
+                  className={`sticker-color ${newColor === color ? 'sticker-color--active' : ''}`}
+                  style={{ background: color }}
+                  onClick={() => setNewColor(color)}
+                  aria-label={`Color ${color}`}
+                />
+              ))}
+            </div>
+            <div className="sticker-form__row">
+              <button className="btn btn--primary" type="submit">
+                Guardar sticker
+              </button>
+              <span className="tiny muted">Se queda guardado en este dispositivo.</span>
+            </div>
+          </form>
+        </section>
+      ) : null}
+
       <form className="composer" onSubmit={send}>
+        <button
+          type="button"
+          className={`composer__icon ${stickersOpen ? 'composer__icon--on' : ''}`}
+          onClick={() => setStickersOpen((open) => !open)}
+          aria-label="Stickers personalizados"
+          aria-expanded={stickersOpen}
+        >
+          🎨
+        </button>
         <button
           type="button"
           className="composer__icon"
