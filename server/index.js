@@ -3,8 +3,11 @@ import fs from 'node:fs';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 import express from 'express';
-import webpush from 'web-push';
+import { createRequire } from 'node:module';
 import { db, save } from './store.js';
+
+const require = createRequire(import.meta.url);
+const webpush = require('web-push');
 import { questionForDay, dayKey } from './questions.js';
 
 const __dirname = path.dirname(fileURLToPath(import.meta.url));
