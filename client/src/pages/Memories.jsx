@@ -1,10 +1,14 @@
-import React, { useEffect, useState } from 'react';
+import React, { useEffect, useMemo, useState } from 'react';
 import { api } from '../api.js';
 import { useApp } from '../context.js';
 import { decryptText, encryptText } from '../crypto.js';
 import { formatDate } from '../utils.js';
 
 const ICONS = ['💞', '🌙', '🎶', '✈️', '🎁', '🍕', '🌅', '😍', '🏖️', '📸', '🎬', '🌹'];
+
+function monthLabel(value) {
+  return new Date(value).toLocaleDateString('es', { month: 'long', year: 'numeric' });
+}
 
 export default function Memories() {
   const { me, partner, cryptoKey, subscribe } = useApp();
@@ -80,14 +84,7 @@ export default function Memories() {
         },
       });
       setItems((prev) => [
-        {
-          id: saved.id,
-          icon: saved.icon,
-          date: saved.date,
-          mine: true,
-          title,
-          note,
-        },
+        { id: saved.id, icon: saved.icon, date: saved.date, mine: true, title, note },
         ...prev,
       ]);
       setForm({ title: '', note: '', date: '', icon: '💞' });
@@ -108,13 +105,26 @@ export default function Memories() {
     }
   }
 
+  const timeline = useMemo(() => {
+    const sorted = [...items].sort((a, b) => String(b.date).localeCompare(String(a.date)));
+    const groups = [];
+    for (const item of sorted) {
+      const label = monthLabel(item.date);
+      const last = groups[groups.length - 1];
+      if (last && last.label === label) last.items.push(item);
+      else groups.push({ label, items: [item] });
+    }
+    return groups;
+  }, [items]);
+
   return (
     <div className="stack">
       <div className="hello">
         <p className="eyebrow">Vuestra historia</p>
         <h1>Recuerdos</h1>
         <p className="muted small">
-          Todo lo que habéis vivido, también lo que aún está por venir. {partner ? '' : 'Invita a tu pareja para compartirlos.'}
+          Todo lo que habéis vivido, también lo que está por venir.
+          {partner ? ` ${items.length} ${items.length === 1 ? 'momento' : 'momentos'} guardados.` : ' Invita a tu pareja para compartirlos.'}
         </p>
       </div>
 
@@ -194,33 +204,46 @@ export default function Memories() {
           </p>
         </div>
       ) : (
-        <div className="stack stack--sm">
-          {items.map((item) => (
-            <article key={item.id} className="card memory">
-              <div className="memory__head">
-                <span className="memory__icon" aria-hidden="true">
-                  {item.icon}
-                </span>
-                <div style={{ flex: 1 }}>
-                  <h3 className="memory__title">{item.title}</h3>
-                  <p className="tiny muted">
-                    {formatDate(item.date, { day: 'numeric', month: 'long', year: 'numeric' })}
-                    {item.mine ? ' · lo guardaste tú' : ''}
-                  </p>
-                </div>
-                {item.mine ? (
-                  <button
-                    type="button"
-                    className="link-btn"
-                    onClick={() => remove(item.id)}
-                    aria-label="Borrar recuerdo"
-                  >
-                    Borrar
-                  </button>
-                ) : null}
+        <div className="timeline">
+          {timeline.map((group) => (
+            <section key={group.label} className="timeline__group">
+              <h2 className="timeline__month">{group.label}</h2>
+              <div className="timeline__items">
+                {group.items.map((item) => (
+                  <article key={item.id} className="timeline__item">
+                    <span className="timeline__dot" aria-hidden="true">
+                      {item.icon}
+                    </span>
+                    <div className="card memory">
+                      <div className="memory__head">
+                        <div style={{ flex: 1 }}>
+                          <h3 className="memory__title">{item.title}</h3>
+                          <p className="tiny muted">
+                            {formatDate(item.date, { day: 'numeric', month: 'long', year: 'numeric' })}
+                            {item.mine ? ' · lo guardaste tú' : ` · ${partner?.name || 'tu pareja'}`}
+                          </p>
+                        </div>
+                        {item.mine ? (
+                          <button
+                            type="button"
+                            className="link-btn"
+                            onClick={() => remove(item.id)}
+                            aria-label="Borrar recuerdo"
+                          >
+                            Borrar
+                          </button>
+                        ) : null}
+                      </div>
+                      {item.note ? (
+                        <p className="small" style={{ marginTop: 10 }}>
+                          {item.note}
+                        </p>
+                      ) : null}
+                    </div>
+                  </article>
+                ))}
               </div>
-              {item.note ? <p className="small" style={{ marginTop: 10 }}>{item.note}</p> : null}
-            </article>
+            </section>
           ))}
         </div>
       )}
