@@ -1,11 +1,13 @@
 import React, { useState } from 'react';
 import { api } from '../api.js';
 import { generateCode, normalizeCode, sha256Hex, CODE_LENGTH } from '../crypto.js';
+import { extractCode, formatCode } from '../share.js';
 import Help from './Help.jsx';
 
-export default function PairGate({ onReady, onSignOut }) {
-  const [mode, setMode] = useState('choose');
-  const [value, setValue] = useState('');
+export default function PairGate({ onReady, onSignOut, inviteCode = '' }) {
+  const invited = extractCode(inviteCode);
+  const [mode, setMode] = useState(invited ? 'join' : 'choose');
+  const [value, setValue] = useState(invited ? formatCode(invited) : '');
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState('');
   const [showHelp, setShowHelp] = useState(false);
@@ -29,7 +31,7 @@ export default function PairGate({ onReady, onSignOut }) {
   async function joinPair(event) {
     event.preventDefault();
     if (busy) return;
-    const normalized = normalizeCode(value);
+    const normalized = extractCode(value);
     if (normalized.length !== CODE_LENGTH) {
       setError('El código tiene 25 caracteres (5 grupos). Revísalo e inténtalo otra vez.');
       return;
@@ -49,7 +51,7 @@ export default function PairGate({ onReady, onSignOut }) {
   return (
     <>
       {showHelp ? (
-        <Help onBack={() => setShowHelp(false)} onSignOut={onSignOut} />
+        <Help onBack={() => setShowHelp(false)} onSignOut={onSignOut} inviteCode={invited} />
       ) : (
         <>
       <div className="auth-hero">
@@ -79,6 +81,10 @@ export default function PairGate({ onReady, onSignOut }) {
             <button className="btn btn--ghost btn--block" type="button" onClick={() => setMode('join')}>
               Unirme con un código
             </button>
+            <p className="tiny muted" style={{ marginTop: 10 }}>
+              ¿Te ha mandado un <b>enlace de invitación</b>? Pégalo tal cual en la siguiente pantalla: lo reconocemos
+              solo y rellenamos el código por ti.
+            </p>
           </div>
 
           <div className="secure-note">
@@ -102,13 +108,26 @@ export default function PairGate({ onReady, onSignOut }) {
         </div>
       ) : (
         <div className="stack">
+          {invited ? (
+            <div className="invite-banner">
+              <span aria-hidden="true">💞</span>
+              <span>
+                <b>Te han invitado a su espacio.</b> Tu código ya está puesto: pulsa «Unirme a mi pareja» y listo.
+              </span>
+            </div>
+          ) : null}
           <form className="card stack" onSubmit={joinPair}>
             <p className="card__title">Código de pareja</p>
             <input
               className="input input--code"
               value={value}
-              onChange={(event) => setValue(event.target.value)}
-              placeholder="XXXXX-XXXXX-XXXXX-XXXXX-XXXXX-"
+              onChange={(event) => {
+                const raw = event.target.value;
+                const fromLink = /^https?:/i.test(raw.trim()) ? extractCode(raw) : '';
+                setValue(fromLink ? formatCode(fromLink) : raw);
+                setError('');
+              }}
+              placeholder="Código o enlace de invitación"
               autoCapitalize="characters"
               autoCorrect="off"
               spellCheck={false}

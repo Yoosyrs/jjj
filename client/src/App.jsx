@@ -7,6 +7,7 @@ import { initials } from './utils.js';
 import { applyTheme, applyWallpaper, DEFAULT_THEME } from './themes.js';
 import { wallpaperStore } from './wallpaper.js';
 import { registerServiceWorker } from './push.js';
+import { readPairLink, clearPairLink, rememberInvite, rememberedInvite } from './share.js';
 import AuthScreen from './pages/AuthScreen.jsx';
 import PairGate from './pages/PairGate.jsx';
 import Unlock from './pages/Unlock.jsx';
@@ -173,6 +174,15 @@ export default function App() {
   const [call, setCall] = useState(null);
   const [incoming, setIncoming] = useState(null);
   const soundRef = useRef('campanilla');
+  const [inviteCode, setInviteCode] = useState(() => {
+    const fromLink = readPairLink();
+    if (fromLink) {
+      rememberInvite(fromLink);
+      clearPairLink();
+      return fromLink;
+    }
+    return rememberedInvite();
+  });
 
   const subscribe = useCallback((fn) => {
     listeners.current.add(fn);
@@ -344,6 +354,8 @@ export default function App() {
       setCryptoKey(derived);
       setCode(normalized);
       setTab('home');
+      setInviteCode('');
+      rememberInvite('');
     }
   }, []);
 
@@ -437,7 +449,7 @@ export default function App() {
       <>
         <Decor />
         <div className="app app--plain">
-          <PairGate onReady={applyState} onSignOut={logout} />
+          <PairGate onReady={applyState} onSignOut={logout} inviteCode={inviteCode} />
         </div>
       </>
     );
