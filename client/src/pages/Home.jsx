@@ -16,6 +16,14 @@ const MOODS = [
   { emoji: '😤', label: 'Molesto/a' },
 ];
 
+function greeting() {
+  const hour = new Date().getHours();
+  if (hour < 6) return 'Buenas noches';
+  if (hour < 13) return 'Buenos días';
+  if (hour < 20) return 'Buenas tardes';
+  return 'Buenas noches';
+}
+
 export default function Home({ onGoTo }) {
   const { me, partner, pair, question, cryptoKey, code, setState } = useApp();
   const [myAnswer, setMyAnswer] = useState(null);
@@ -24,6 +32,7 @@ export default function Home({ onGoTo }) {
   const [busy, setBusy] = useState(false);
   const [copied, setCopied] = useState(false);
   const [error, setError] = useState('');
+  const [now, setNow] = useState(() => Date.now());
 
   const together = pair.anniversary || pair.createdAt;
   const days = daysSince(together);
@@ -31,6 +40,12 @@ export default function Home({ onGoTo }) {
   const km = distanceKm(me.city, partner?.city);
   const offset = hourOffset(me.city?.tz, partner?.city?.tz);
   const firstName = me.name.split(' ')[0];
+
+  // Reloj vivo: la hora de tu pareja y la cuenta atrás se actualizan solas.
+  useEffect(() => {
+    const timer = setInterval(() => setNow(Date.now()), 30000);
+    return () => clearInterval(timer);
+  }, []);
 
   useEffect(() => {
     let alive = true;
@@ -88,13 +103,23 @@ export default function Home({ onGoTo }) {
     }
   }
 
+  const partnerTime = partner?.city
+    ? new Date(now).toLocaleTimeString('es', {
+        timeZone: partner.city.tz || undefined,
+        hour: '2-digit',
+        minute: '2-digit',
+      })
+    : null;
+
   return (
     <div className="stack">
       <div className="hello">
         <p className="eyebrow">
-          {new Date().toLocaleDateString('es', { weekday: 'long', day: 'numeric', month: 'long' })}
+          {new Date(now).toLocaleDateString('es', { weekday: 'long', day: 'numeric', month: 'long' })}
         </p>
-        <h1>Hola, {firstName} 💗</h1>
+        <h1>
+          {greeting()}, {firstName} <span className="wave">💗</span>
+        </h1>
         <p className="muted small">
           {partner
             ? `${partner.name} está aquí contigo${partner.mood ? ` · ${partner.mood.emoji} ${partner.mood.label}` : ''}`
@@ -103,7 +128,16 @@ export default function Home({ onGoTo }) {
       </div>
 
       <section className="card card--hero">
-        <p className="card__title">Juntos desde {formatDate(together)}</p>
+        <div className="hero-glow" aria-hidden="true" />
+        <div className="row" style={{ justifyContent: 'space-between', alignItems: 'flex-start' }}>
+          <p className="card__title" style={{ marginBottom: 0 }}>
+            Juntos desde {formatDate(together)}
+          </p>
+          <span className="heartbeat" aria-hidden="true">
+            💞
+          </span>
+        </div>
+
         <div className="counter">
           <span className="counter__num">{days}</span>
           <span className="counter__label">
@@ -125,15 +159,15 @@ export default function Home({ onGoTo }) {
             </p>
           ) : (
             <div className="row" style={{ gap: 20 }}>
-              <div className="stat">
+              <div className="stat stat--live">
                 <span className="stat__value">{next.days}</span>
                 <span className="stat__label">días</span>
               </div>
-              <div className="stat">
+              <div className="stat stat--live">
                 <span className="stat__value">{next.hours}</span>
                 <span className="stat__label">horas</span>
               </div>
-              <div className="stat">
+              <div className="stat stat--live">
                 <span className="stat__value">{next.minutes}</span>
                 <span className="stat__label">min</span>
               </div>
@@ -152,7 +186,7 @@ export default function Home({ onGoTo }) {
       </section>
 
       {pair.pendingInvite ? (
-        <section className="card">
+        <section className="card card--invite">
           <p className="card__title">Falta tu pareja</p>
           <p className="small muted">
             Comparte este código secreto con la persona que quieres. Cuando lo introduzca, estaréis conectados y
@@ -207,11 +241,7 @@ export default function Home({ onGoTo }) {
             </div>
             <p className="tiny muted" style={{ marginTop: 12 }}>
               {partner.city.name}: {cityLabel(partner.city)} · ahora son las{' '}
-              {new Date().toLocaleTimeString('es', {
-                timeZone: partner.city.tz || undefined,
-                hour: '2-digit',
-                minute: '2-digit',
-              })}
+              <strong className="live-time">{partnerTime}</strong>
             </p>
           </>
         )}
