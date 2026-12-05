@@ -438,7 +438,7 @@ export default function App() {
       <>
         <Decor />
         <div className="app app--plain">
-          <AuthScreen onAuth={applyState} />
+          <AuthScreen onAuth={applyState} inviteCode={inviteCode} />
         </div>
       </>
     );

@@ -1,8 +1,10 @@
 import React, { useState } from 'react';
 import { api } from '../api.js';
 import { cryptoAvailable } from '../crypto.js';
+import { extractCode, formatCode } from '../share.js';
 
-export default function AuthScreen({ onAuth }) {
+export default function AuthScreen({ onAuth, inviteCode = '' }) {
+  const invited = extractCode(inviteCode);
   const [mode, setMode] = useState('register');
   const [form, setForm] = useState({ name: '', email: '', password: '' });
   const [busy, setBusy] = useState(false);
@@ -32,6 +34,16 @@ export default function AuthScreen({ onAuth }) {
 
   return (
     <>
+      {invited ? (
+        <div className="invite-banner">
+          <span aria-hidden="true">💞</span>
+          <span>
+            <b>Te han invitado a su espacio.</b> Crea tu cuenta (o entra si ya tienes) y te vinculamos solos con el
+            código <b>{formatCode(invited)}</b>.
+          </span>
+        </div>
+      ) : null}
+
       <div className="auth-hero">
         <div className="auth-hero__mark">💞</div>
         <h1>EntreDos</h1>
