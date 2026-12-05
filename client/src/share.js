@@ -164,4 +164,41 @@ export function whatsappAskUrl(partnerName) {
   return `https://wa.me/?text=${encodeURIComponent(text)}`;
 }
 
+/**
+ * Último código usado en este dispositivo. No se borra al emparejar: sirve
+ * para devolverte a tu espacio si el servidor pierde los datos (por ejemplo
+ * tras publicar una actualización).
+ */
+const LAST_KEY = 'entredos:last';
+
+export function rememberLastCode(code) {
+  try {
+    const normalized = normalizeCode(code);
+    if (normalized) localStorage.setItem(LAST_KEY, normalized);
+  } catch {
+    /* sin almacenamiento */
+  }
+}
+
+export function lastCode() {
+  try {
+    return extractCode(localStorage.getItem(LAST_KEY) || '');
+  } catch {
+    return '';
+  }
+}
+
+/** Olvida todos los códigos de este dispositivo (para empezar de cero). */
+export function forgetCodes() {
+  try {
+    localStorage.removeItem(LAST_KEY);
+    Object.keys(localStorage)
+      .filter((key) => key.startsWith('entredos.code.'))
+      .forEach((key) => localStorage.removeItem(key));
+  } catch {
+    /* sin almacenamiento */
+  }
+  rememberInvite('');
+}
+
 export { formatCode };

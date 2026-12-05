@@ -7,7 +7,7 @@ import { initials } from './utils.js';
 import { applyTheme, applyWallpaper, DEFAULT_THEME } from './themes.js';
 import { wallpaperStore } from './wallpaper.js';
 import { registerServiceWorker } from './push.js';
-import { readPairLink, clearPairLink, rememberInvite, rememberedInvite } from './share.js';
+import { readPairLink, clearPairLink, rememberInvite, rememberedInvite, rememberLastCode, lastCode, forgetCodes } from './share.js';
 import AuthScreen from './pages/AuthScreen.jsx';
 import PairGate from './pages/PairGate.jsx';
 import Unlock from './pages/Unlock.jsx';
@@ -175,6 +175,7 @@ export default function App() {
   }, []);
 
   const [call, setCall] = useState(null);
+  const [recovered, setRecovered] = useState('');
   const [incoming, setIncoming] = useState(null);
   const soundRef = useRef('campanilla');
   const [inviteCode, setInviteCode] = useState(() => {
@@ -353,20 +354,46 @@ export default function App() {
     return choice?.outcome === 'accepted';
   }, [installEvent]);
 
-  const applyState = useCallback(async (next, rawCode) => {
+  const finishPairing = useCallback(async (next, rawCode) => {
+    const normalized = normalizeCode(rawCode);
+    const derived = await deriveKey(normalized, next.pair.id);
+    secretStore.set(next.pair.id, normalized);
+    rememberLastCode(normalized);
     setState(next);
     setSessionNotice('');
-    if (rawCode && next?.pair?.id) {
-      const normalized = normalizeCode(rawCode);
-      const derived = await deriveKey(normalized, next.pair.id);
-      secretStore.set(next.pair.id, normalized);
-      setCryptoKey(derived);
-      setCode(normalized);
-      setTab('home');
-      setInviteCode('');
-      rememberInvite('');
-    }
+    setCryptoKey(derived);
+    setCode(normalized);
+    setTab('home');
+    setInviteCode('');
+    rememberInvite('');
   }, []);
+
+  // Si vuelve sin espacio (por ejemplo tras una actualización del servidor) y
+  // este dispositivo ya conoce su código, le devolvemos a su espacio anterior
+  // sin obligarle a escribirlo otra vez.
+  const applyState = useCallback(async (next, rawCode) => {
+    if (rawCode && next?.pair?.id) {
+      await finishPairing(next, rawCode);
+      return;
+    }
+    setState(next);
+    setSessionNotice('');
+    if (!next || next.pair) return;
+    const saved = lastCode() || rememberedInvite();
+    if (!saved) return;
+    try {
+      const joined = await api('/pair/join', {
+        method: 'POST',
+        body: { codeHash: await sha256Hex(normalizeCode(saved)) },
+      });
+      if (joined?.pair?.id) {
+        await finishPairing(joined, saved);
+        setRecovered('Te hemos devuelto a tu espacio de siempre con el código que ya conocías.');
+      }
+    } catch {
+      /* si no se puede, se queda en la pantalla de emparejar */
+    }
+  }, [finishPairing]);
 
   // Unirse al espacio de la pareja con su código, desde cualquier pantalla.
   const joinPartner = useCallback(
@@ -404,6 +431,7 @@ export default function App() {
       const normalized = normalizeCode(rawCode);
       const derived = await deriveKey(normalized, pairId);
       secretStore.set(pairId, normalized);
+      rememberLastCode(normalized);
       setCryptoKey(derived);
       setCode(normalized);
     },
@@ -422,6 +450,15 @@ export default function App() {
     setTab('home');
   }, []);
 
+  // Salida si ya no recuerda el código: olvida los códigos guardados en este
+  // dispositivo para poder empezar un espacio nuevo sin quedarse atrapado.
+  const startFresh = useCallback(async () => {
+    forgetCodes();
+    setInviteCode('');
+    setRecovered('');
+    await logout();
+  }, [logout]);
+
   const value = useMemo(
     () => ({
       state,
@@ -435,6 +472,7 @@ export default function App() {
       subscribe,
       logout,
       unlockWithCode,
+      startFresh,
       joinPartner,
       setState,
       theme,
@@ -454,6 +492,7 @@ export default function App() {
       subscribe,
       logout,
       unlockWithCode,
+      startFresh,
       joinPartner,
       theme,
       setTheme,
@@ -501,7 +540,7 @@ export default function App() {
       <>
         <Decor />
         <div className="app app--plain">
-          <Unlock onUnlock={unlockWithCode} onSignOut={logout} />
+          <Unlock onUnlock={unlockWithCode} onSignOut={logout} onStartFresh={startFresh} />
         </div>
       </>
     );
@@ -541,6 +580,13 @@ export default function App() {
         {error ? (
           <div className="alert" style={{ marginBottom: 12 }}>
             {error}
+          </div>
+        ) : null}
+
+        {recovered ? (
+          <div className="invite-banner" role="status">
+            <span aria-hidden="true">💞</span>
+            <span>{recovered}</span>
           </div>
         ) : null}
 
