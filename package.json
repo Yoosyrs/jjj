@@ -1,0 +1,22 @@
+{
+  "name": "entredos",
+  "private": true,
+  "version": "1.0.0",
+  "type": "module",
+  "description": "EntreDos — app para parejas a distancia con chat cifrado de extremo a extremo",
+  "workspaces": [
+    "client"
+  ],
+  "engines": {
+    "node": ">=20"
+  },
+  "scripts": {
+    "build": "npm run build -w client",
+    "start": "node server/index.js",
+    "dev": "node server/index.js",
+    "test": "node --test tests/"
+  },
+  "dependencies": {
+    "express": "^5.1.0"
+  }
+}
