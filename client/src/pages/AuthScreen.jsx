@@ -3,7 +3,7 @@ import { api } from '../api.js';
 import { cryptoAvailable } from '../crypto.js';
 import { extractCode, formatCode, hasInviteParam } from '../share.js';
 
-export default function AuthScreen({ onAuth, inviteCode = '' }) {
+export default function AuthScreen({ onAuth, inviteCode = '', notice = '' }) {
   const invited = extractCode(inviteCode);
   const [brokenLink] = useState(() => !invited && hasInviteParam());
   const [mode, setMode] = useState('register');
@@ -35,6 +35,15 @@ export default function AuthScreen({ onAuth, inviteCode = '' }) {
 
   return (
     <>
+      {notice ? (
+        <div className="invite-banner">
+          <span aria-hidden="true">🔑</span>
+          <span>
+            <b>Vuelve a entrar.</b> {notice}
+          </span>
+        </div>
+      ) : null}
+
       {invited ? (
         <div className="invite-banner">
           <span aria-hidden="true">💞</span>
@@ -131,6 +140,12 @@ export default function AuthScreen({ onAuth, inviteCode = '' }) {
           </label>
 
           {error ? <div className="alert">{error}</div> : null}
+          {error && mode === 'login' ? (
+            <p className="tiny muted">
+              ¿Es tu primera vez después de una actualización? Pulsa «Crear cuenta» con el mismo correo y vuelve a
+              unirte con el código de tu pareja.
+            </p>
+          ) : null}
           {!secure ? (
             <div className="alert">
               Tu navegador no permite cifrar mensajes aquí. Abre la app en un navegador actualizado con HTTPS.

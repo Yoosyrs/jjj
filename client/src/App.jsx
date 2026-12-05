@@ -75,6 +75,7 @@ export default function App() {
     return VALID_TABS.has(fromUrl) ? fromUrl : 'home';
   });
   const [error, setError] = useState('');
+  const [sessionNotice, setSessionNotice] = useState('');
   const [theme, setThemeState] = useState(DEFAULT_THEME);
   const [wallpaper, setWallpaperState] = useState(null);
   const [toasts, setToasts] = useState([]);
@@ -185,6 +186,11 @@ export default function App() {
     }
     return rememberedInvite();
   });
+
+  // Si la sesión caduca con un código a medias, lo recuperamos al volver a entrar.
+  useEffect(() => {
+    if (!state) setInviteCode(rememberedInvite());
+  }, [state]);
 
   const subscribe = useCallback((fn) => {
     listeners.current.add(fn);
@@ -349,6 +355,7 @@ export default function App() {
 
   const applyState = useCallback(async (next, rawCode) => {
     setState(next);
+    setSessionNotice('');
     if (rawCode && next?.pair?.id) {
       const normalized = normalizeCode(rawCode);
       const derived = await deriveKey(normalized, next.pair.id);
@@ -365,10 +372,26 @@ export default function App() {
   const joinPartner = useCallback(
     async (rawCode) => {
       const normalized = normalizeCode(rawCode);
-      const next = await api('/pair/join', {
-        method: 'POST',
-        body: { codeHash: await sha256Hex(normalized) },
-      });
+      let next;
+      try {
+        next = await api('/pair/join', {
+          method: 'POST',
+          body: { codeHash: await sha256Hex(normalized) },
+        });
+      } catch (err) {
+        if (err.status === 401) {
+          // La sesión caducó: guardamos el código y volvemos a la pantalla de entrada.
+          rememberInvite(normalized);
+          setInviteCode(normalized);
+          setSessionNotice(
+            'Tu sesión había caducado. Entra con tu correo y te unimos con ese código sin volver a escribirlo.',
+          );
+          setState(null);
+          setCryptoKey(null);
+          setCode(null);
+        }
+        throw err;
+      }
       await applyState(next, normalized);
       return next;
     },
@@ -456,7 +479,7 @@ export default function App() {
       <>
         <Decor />
         <div className="app app--plain">
-          <AuthScreen onAuth={applyState} inviteCode={inviteCode} />
+          <AuthScreen onAuth={applyState} inviteCode={inviteCode} notice={sessionNotice} />
         </div>
       </>
     );

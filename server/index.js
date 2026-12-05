@@ -518,12 +518,13 @@ app.post('/api/pair/join', requireAuth, rateLimit(40, 10 * 60 * 1000), (req, res
   const codeHash = String(req.body?.codeHash || '');
   if (!/^[a-f0-9]{64}$/.test(codeHash)) return res.status(400).json({ error: 'Código no válido.' });
 
-  const pair = db.pairs.find((p) => p.codeHash === codeHash);
-  if (!pair) return res.status(404).json({ error: 'No encontramos ninguna pareja con ese código.' });
-  if (current && pair.id === current.id) {
+  let pair = db.pairs.find((p) => p.codeHash === codeHash);
+  if (current && pair && pair.id === current.id) {
     return res.status(409).json({ error: 'Ese código es el de tu propio espacio. Pídele a tu pareja el suyo.' });
   }
-  if (pair.members.length >= 2) return res.status(409).json({ error: 'Ese código ya fue usado por otra persona.' });
+  if (pair && pair.members.length >= 2) {
+    return res.status(409).json({ error: 'Ese código ya fue usado por otra persona.' });
+  }
 
   // El espacio propio, vacío y sin pareja, se descarta para unirse al de la otra persona.
   if (current) {
@@ -533,6 +534,22 @@ app.post('/api/pair/join', requireAuth, rateLimit(40, 10 * 60 * 1000), (req, res
       if (index >= 0) db.pairs.splice(index, 1);
     }
     user.pairId = null;
+  }
+
+  // El código es la llave: si el espacio todavía no existe en el servidor (tu pareja aún no
+  // lo ha creado, o los datos se reiniciaron al publicar una versión nueva), lo creamos ahora
+  // con ese mismo código. Así el emparejamiento funciona en cualquier orden.
+  if (!pair) {
+    pair = {
+      id: uid('p'),
+      codeHash,
+      createdAt: new Date().toISOString(),
+      members: [],
+      anniversary: null,
+      nextMeetAt: null,
+      daily: {},
+    };
+    db.pairs.push(pair);
   }
 
   pair.members.push(user.id);

@@ -42,6 +42,10 @@ export default function PairGate({ onReady, onSignOut, inviteCode = '' }) {
       const next = await api('/pair/join', { method: 'POST', body: { codeHash: await sha256Hex(normalized) } });
       await onReady(next, normalized);
     } catch (err) {
+      if (err.status === 401) {
+        setError('Tu sesión ha caducado. Pulsa «Cerrar sesión», entra con tu correo y vuelve a intentarlo.');
+        return;
+      }
       setError(err.message);
     } finally {
       setBusy(false);
