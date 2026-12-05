@@ -498,13 +498,42 @@ app.post('/api/pair/create', requireAuth, (req, res) => {
 
 app.post('/api/pair/join', requireAuth, rateLimit(40, 10 * 60 * 1000), (req, res) => {
   const user = req.user;
-  if (user.pairId) return res.status(409).json({ error: 'Ya tienes una pareja vinculada.' });
+  const current = user.pairId ? findPair(user.pairId) : null;
+
+  // Ya vinculado con otra persona: no se cambia sin desvincular.
+  if (current && current.members.length > 1) {
+    return res.status(409).json({ error: 'Ya tienes una pareja vinculada.' });
+  }
+  // Espacio propio que ya tiene contenido: se conserva para no perder nada.
+  if (current) {
+    const hasContent =
+      db.messages.some((m) => m.pairId === current.id) || db.memories.some((m) => m.pairId === current.id);
+    if (hasContent) {
+      return res.status(409).json({
+        error: 'Tu espacio ya tiene mensajes o recuerdos. No se puede cambiar por otro espacio.',
+      });
+    }
+  }
+
   const codeHash = String(req.body?.codeHash || '');
   if (!/^[a-f0-9]{64}$/.test(codeHash)) return res.status(400).json({ error: 'Código no válido.' });
 
   const pair = db.pairs.find((p) => p.codeHash === codeHash);
   if (!pair) return res.status(404).json({ error: 'No encontramos ninguna pareja con ese código.' });
+  if (current && pair.id === current.id) {
+    return res.status(409).json({ error: 'Ese código es el de tu propio espacio. Pídele a tu pareja el suyo.' });
+  }
   if (pair.members.length >= 2) return res.status(409).json({ error: 'Ese código ya fue usado por otra persona.' });
+
+  // El espacio propio, vacío y sin pareja, se descarta para unirse al de la otra persona.
+  if (current) {
+    current.members = current.members.filter((id) => id !== user.id);
+    if (current.members.length === 0) {
+      const index = db.pairs.findIndex((p) => p.id === current.id);
+      if (index >= 0) db.pairs.splice(index, 1);
+    }
+    user.pairId = null;
+  }
 
   pair.members.push(user.id);
   user.pairId = pair.id;

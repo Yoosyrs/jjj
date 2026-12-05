@@ -12,6 +12,7 @@ const TILES = [
   { id: 'anniversaries', label: 'Fechas', emoji: '🎉', hint: 'Aniversarios', tone: 'cereza' },
   { id: 'memories', label: 'Recuerdos', emoji: '📸', hint: 'Momentos guardados', tone: 'amanecer' },
   { id: 'users', label: 'Usuarios', emoji: '👥', hint: 'Quién está en la app', tone: 'lavanda' },
+  { id: 'join', label: 'Unirme', emoji: '🔑', hint: 'Con el código de tu pareja', tone: 'cereza' },
   { id: 'settings', label: 'Ajustes', emoji: '⚙️', hint: 'Temas y avisos', tone: 'medianoche' },
 ];
 

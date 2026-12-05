@@ -4,6 +4,7 @@ import { useApp } from '../context.js';
 import { decryptText, encryptText, formatCode } from '../crypto.js';
 import { cityLabel, distanceKm, hourOffset } from '../cities.js';
 import { countdown, daysSince, formatDate, formatTime } from '../utils.js';
+import JoinPartner from './JoinPartner.jsx';
 
 const MOODS = [
   { emoji: '🥰', label: 'Enamorado/a' },
@@ -32,6 +33,7 @@ export default function Home({ onGoTo }) {
   const [busy, setBusy] = useState(false);
   const [copied, setCopied] = useState(false);
   const [error, setError] = useState('');
+  const [showJoin, setShowJoin] = useState(false);
   const [now, setNow] = useState(() => Date.now());
 
   const together = pair.anniversary || pair.createdAt;
@@ -198,6 +200,19 @@ export default function Home({ onGoTo }) {
               {copied ? '¡Copiado!' : 'Copiar código'}
             </button>
           </div>
+          <button
+            type="button"
+            className="btn btn--ghost btn--block"
+            style={{ marginTop: 12 }}
+            onClick={() => setShowJoin((open) => !open)}
+          >
+            {showJoin ? 'Ocultar' : '🔑 Tengo el código de mi pareja'}
+          </button>
+          {showJoin ? (
+            <div style={{ marginTop: 12 }}>
+              <JoinPartner />
+            </div>
+          ) : null}
         </section>
       ) : null}
 

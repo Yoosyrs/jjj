@@ -1,7 +1,7 @@
 import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { api } from './api.js';
 import { AppCtx } from './context.js';
-import { deriveKey, normalizeCode } from './crypto.js';
+import { deriveKey, normalizeCode, sha256Hex } from './crypto.js';
 import { secretStore } from './secret.js';
 import { initials } from './utils.js';
 import { applyTheme, applyWallpaper, DEFAULT_THEME } from './themes.js';
@@ -23,6 +23,7 @@ import Photos from './pages/Photos.jsx';
 import Calls from './pages/Calls.jsx';
 import Help from './pages/Help.jsx';
 import Users from './pages/Users.jsx';
+import JoinPartner from './pages/JoinPartner.jsx';
 import { playRing, playTone } from './sound.js';
 
 const TABS = [
@@ -33,7 +34,7 @@ const TABS = [
   { id: 'settings', label: 'Nosotros', icon: '🫶' },
 ];
 
-const EXTRA_TABS = ['goals', 'diary', 'anniversaries', 'photos', 'calls', 'help', 'users'];
+const EXTRA_TABS = ['goals', 'diary', 'anniversaries', 'photos', 'calls', 'help', 'users', 'join'];
 const VALID_TABS = new Set([...TABS.map((tab) => tab.id), ...EXTRA_TABS]);
 
 function Splash() {
@@ -360,6 +361,20 @@ export default function App() {
     }
   }, []);
 
+  // Unirse al espacio de la pareja con su código, desde cualquier pantalla.
+  const joinPartner = useCallback(
+    async (rawCode) => {
+      const normalized = normalizeCode(rawCode);
+      const next = await api('/pair/join', {
+        method: 'POST',
+        body: { codeHash: await sha256Hex(normalized) },
+      });
+      await applyState(next, normalized);
+      return next;
+    },
+    [applyState],
+  );
+
   const unlockWithCode = useCallback(
     async (rawCode) => {
       if (!pairId) throw new Error('Todavía no tienes una pareja vinculada.');
@@ -397,6 +412,7 @@ export default function App() {
       subscribe,
       logout,
       unlockWithCode,
+      joinPartner,
       setState,
       theme,
       setTheme,
@@ -415,6 +431,7 @@ export default function App() {
       subscribe,
       logout,
       unlockWithCode,
+      joinPartner,
       theme,
       setTheme,
       wallpaper,
@@ -516,6 +533,16 @@ export default function App() {
           {tab === 'memories' && <Memories />}
           {tab === 'settings' && <Settings onGoTo={setTab} />}
           {tab === 'users' && <Users onGoTo={setTab} />}
+          {tab === 'join' && (
+            <section className="card">
+              <p className="card__title">Unirme al espacio de mi pareja</p>
+              <p className="small muted" style={{ marginBottom: 14 }}>
+                Pega el código de 25 caracteres que te ha enviado tu pareja, o el enlace completo de invitación. Tu
+                espacio propio vacío se sustituye por el suyo para que estéis los dos juntos.
+              </p>
+              <JoinPartner />
+            </section>
+          )}
         </main>
 
         <div className="toasts" aria-live="polite">
