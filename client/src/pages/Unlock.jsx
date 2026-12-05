@@ -1,11 +1,13 @@
 import React, { useState } from 'react';
 import { api } from '../api.js';
 import { normalizeCode, sha256Hex, CODE_LENGTH } from '../crypto.js';
+import Help from './Help.jsx';
 
 export default function Unlock({ onUnlock, onSignOut }) {
   const [value, setValue] = useState('');
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState('');
+  const [showHelp, setShowHelp] = useState(false);
 
   async function submit(event) {
     event.preventDefault();
@@ -36,6 +38,10 @@ export default function Unlock({ onUnlock, onSignOut }) {
 
   return (
     <>
+      {showHelp ? (
+        <Help onBack={() => setShowHelp(false)} onSignOut={onSignOut} />
+      ) : (
+        <>
       <div className="auth-hero">
         <div className="auth-hero__mark">🔐</div>
         <h1>Desbloquear</h1>
@@ -72,10 +78,18 @@ export default function Unlock({ onUnlock, onSignOut }) {
       </form>
 
       <p className="center small muted" style={{ marginTop: 18 }}>
+        <button type="button" className="link-btn" onClick={() => setShowHelp(true)}>
+          ❓ No tengo el código / no me acuerdo
+        </button>
+      </p>
+
+      <p className="center small muted" style={{ marginTop: 18 }}>
         <button type="button" className="link-btn" onClick={onSignOut}>
           Cerrar sesión
         </button>
       </p>
+        </>
+      )}
     </>
   );
 }
