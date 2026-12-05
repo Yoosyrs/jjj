@@ -22,7 +22,7 @@ function fromBase64(value) {
   return bytes;
 }
 
-/** Genera un código de pareja aleatorio (base32, 128 bits) con formato XXXX-XXXX-... */
+/** Genera un código de pareja aleatorio (base32, 125 bits) con formato XXXXX-XXXXX-XXXXX-XXXXX-XXXXX */
 export function generateCode() {
   const bytes = crypto.getRandomValues(new Uint8Array(16));
   let bits = 0;
@@ -36,9 +36,12 @@ export function generateCode() {
       bits -= 5;
     }
   }
-  if (bits > 0) out += ALPHABET[(value << (5 - bits)) & 31];
-  return out.match(/.{1,5}/g).join('-');
+  // 25 caracteres = 5 grupos de 5, fáciles de dictar por teléfono.
+  return out.slice(0, 25).match(/.{5}/g).join('-');
 }
+
+/** Longitud del código sin guiones (5 grupos de 5). */
+export const CODE_LENGTH = 25;
 
 /** Deja solo los caracteres significativos del código (mayúsculas y base32). */
 export function normalizeCode(input) {
