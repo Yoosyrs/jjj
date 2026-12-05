@@ -1,9 +1,20 @@
-import React, { useMemo, useState } from 'react';
+import React, { useEffect, useMemo, useRef, useState } from 'react';
 import { api } from '../api.js';
 import { useApp } from '../context.js';
 import { formatCode } from '../crypto.js';
 import { CITIES, cityLabel } from '../cities.js';
 import { formatDate } from '../utils.js';
+import { THEMES } from '../themes.js';
+import { compressImage } from '../wallpaper.js';
+import {
+  pushSupported,
+  pushStatus,
+  enablePush,
+  disablePush,
+  sendTestPush,
+  isIos,
+  isStandalone,
+} from '../push.js';
 
 function findCity(value) {
   const needle = String(value || '').trim().toLowerCase();
@@ -26,7 +37,21 @@ function toLocalInput(iso) {
 }
 
 export default function Settings({ onGoTo }) {
-  const { me, partner, pair, code, setState, logout } = useApp();
+  const {
+    me,
+    partner,
+    pair,
+    code,
+    setState,
+    logout,
+    theme,
+    setTheme,
+    wallpaper,
+    setWallpaper,
+    clearWallpaper,
+    installAvailable,
+    installApp,
+  } = useApp();
   const [profile, setProfile] = useState({
     name: me.name,
     city: me.city ? `${me.city.name}, ${me.city.country || ''}`.replace(/, $/, '') : '',
@@ -40,8 +65,24 @@ export default function Settings({ onGoTo }) {
   const [busy, setBusy] = useState(false);
   const [confirmUnlink, setConfirmUnlink] = useState(false);
   const [copied, setCopied] = useState(false);
+  const [push, setPush] = useState({ supported: true, permission: 'default', subscribed: false });
+  const [pushBusy, setPushBusy] = useState(false);
+  const [pushNote, setPushNote] = useState('');
+  const [installNote, setInstallNote] = useState('');
+  const fileInput = useRef(null);
 
   const cityOptions = useMemo(() => CITIES.map((city) => `${city.name}, ${city.country}`), []);
+
+  useEffect(() => {
+    let alive = true;
+    (async () => {
+      const status = await pushStatus();
+      if (alive) setPush(status);
+    })();
+    return () => {
+      alive = false;
+    };
+  }, []);
 
   async function saveProfile(event) {
     event.preventDefault();
@@ -102,13 +143,83 @@ export default function Settings({ onGoTo }) {
     }
   }
 
+  async function togglePush() {
+    setPushBusy(true);
+    setPushNote('');
+    setError('');
+    try {
+      if (push.subscribed) {
+        await disablePush();
+        setPushNote('Notificaciones desactivadas en este dispositivo.');
+      } else {
+        await enablePush();
+        setPushNote('Notificaciones activadas. Te avisaremos cuando te escriba.');
+      }
+      setPush(await pushStatus());
+    } catch (err) {
+      setError(err.message);
+    } finally {
+      setPushBusy(false);
+    }
+  }
+
+  async function testPush() {
+    setPushBusy(true);
+    setError('');
+    setPushNote('');
+    try {
+      const result = await sendTestPush();
+      setPushNote(
+        result.sent > 0
+          ? 'Prueba enviada: debería aparecer en unos segundos.'
+          : 'No hay dispositivos suscritos. Activa primero las notificaciones.',
+      );
+    } catch (err) {
+      setError(err.message);
+    } finally {
+      setPushBusy(false);
+    }
+  }
+
+  async function pickWallpaper(event) {
+    const file = event.target.files?.[0];
+    if (!file) return;
+    setError('');
+    setMessage('');
+    try {
+      const dataUrl = await compressImage(file);
+      if (!setWallpaper(dataUrl)) {
+        setError('La imagen es demasiado grande para guardarla en este dispositivo. Prueba con otra.');
+        return;
+      }
+      setMessage('Fondo actualizado.');
+    } catch (err) {
+      setError(err.message);
+    } finally {
+      if (fileInput.current) fileInput.current.value = '';
+    }
+  }
+
+  async function requestInstall() {
+    if (installAvailable) {
+      const accepted = await installApp();
+      setInstallNote(accepted ? 'Instalando…' : 'Puedes instalarla más tarde desde el menú del navegador.');
+      return;
+    }
+    setInstallNote(
+      isIos()
+        ? 'En iPhone: toca Compartir y luego «Añadir a pantalla de inicio».'
+        : 'Abre el menú del navegador (⋮) y elige «Instalar aplicación» o «Añadir a pantalla de inicio».',
+    );
+  }
+
   async function unlink() {
     setBusy(true);
     setError('');
     try {
       const next = await api('/pair/unlink', { method: 'POST' });
       setState(next);
-      onGoTo('home');
+      onGoTo?.('home');
     } catch (err) {
       setError(err.message);
     } finally {
@@ -126,8 +237,126 @@ export default function Settings({ onGoTo }) {
       <div className="hello">
         <p className="eyebrow">Lo vuestro</p>
         <h1>Ajustes</h1>
-        <p className="muted small">Tu perfil, vuestras fechas y la llave de vuestro cifrado.</p>
+        <p className="muted small">Vuestro estilo, vuestros avisos y la llave de vuestro cifrado.</p>
       </div>
+
+      <section className="card">
+        <p className="card__title">Apariencia</p>
+        <p className="tiny muted">Elige el ambiente de vuestro espacio.</p>
+        <div className="themes" role="radiogroup" aria-label="Temas">
+          {THEMES.map((item) => (
+            <button
+              key={item.id}
+              type="button"
+              role="radio"
+              aria-checked={theme === item.id}
+              className={`theme ${theme === item.id ? 'theme--active' : ''}`}
+              onClick={() => setTheme(item.id)}
+            >
+              <span
+                className="theme__swatch"
+                style={{
+                  background: `linear-gradient(140deg, ${item.vars['--accent']}, ${item.vars['--accent-2']})`,
+                }}
+                aria-hidden="true"
+              >
+                {item.emoji}
+              </span>
+              <span className="theme__name">{item.name}</span>
+            </button>
+          ))}
+        </div>
+
+        <div className="divider" style={{ margin: '16px 0' }} />
+
+        <p className="tiny muted">
+          Fondo de pantalla: usa una foto vuestra. Se guarda solo en este dispositivo, no en el servidor.
+        </p>
+        <div className="row" style={{ gap: 10, marginTop: 10 }}>
+          <button
+            type="button"
+            className="btn btn--ghost btn--sm"
+            onClick={() => fileInput.current?.click()}
+          >
+            🖼️ {wallpaper ? 'Cambiar fondo' : 'Elegir foto'}
+          </button>
+          {wallpaper ? (
+            <button type="button" className="btn btn--ghost btn--sm" onClick={clearWallpaper}>
+              Quitar fondo
+            </button>
+          ) : null}
+          <input
+            ref={fileInput}
+            type="file"
+            accept="image/*"
+            className="sr-only"
+            onChange={pickWallpaper}
+            aria-label="Subir foto de fondo"
+          />
+        </div>
+        {wallpaper ? <div className="wallpaper-preview" style={{ backgroundImage: `url(${wallpaper})` }} /> : null}
+      </section>
+
+      <section className="card">
+        <div className="row" style={{ justifyContent: 'space-between', alignItems: 'center' }}>
+          <div>
+            <p className="card__title" style={{ marginBottom: 2 }}>
+              Notificaciones
+            </p>
+            <p className="tiny muted">Avisos cuando te escribe o guarda un recuerdo.</p>
+          </div>
+          <span className={`pill ${push.subscribed ? 'pill--ok' : ''}`}>
+            {push.subscribed ? 'activas' : 'apagadas'}
+          </span>
+        </div>
+
+        {!push.supported ? (
+          <p className="tiny muted" style={{ marginTop: 12 }}>
+            {isIos() && !isStandalone()
+              ? 'En iPhone, añade EntreDos a la pantalla de inicio y ábrela desde ahí para poder activar los avisos.'
+              : 'Este navegador no admite notificaciones push.'}
+          </p>
+        ) : (
+          <>
+            <div className="row" style={{ gap: 10, marginTop: 14, flexWrap: 'wrap' }}>
+              <button
+                type="button"
+                className={`btn btn--sm ${push.subscribed ? 'btn--ghost' : 'btn--primary'}`}
+                onClick={togglePush}
+                disabled={pushBusy}
+              >
+                {pushBusy ? '…' : push.subscribed ? 'Desactivar avisos' : 'Activar avisos'}
+              </button>
+              {push.subscribed ? (
+                <button type="button" className="btn btn--ghost btn--sm" onClick={testPush} disabled={pushBusy}>
+                  Enviar prueba
+                </button>
+              ) : null}
+            </div>
+            {push.permission === 'denied' ? (
+              <p className="tiny muted" style={{ marginTop: 10 }}>
+                Has bloqueado los avisos para este sitio. Actívalos en los ajustes del navegador y vuelve a intentarlo.
+              </p>
+            ) : null}
+            <p className="tiny muted" style={{ marginTop: 10 }}>
+              Los avisos nunca muestran el contenido del mensaje: viaja cifrado y solo se lee dentro de la app.
+            </p>
+          </>
+        )}
+        {pushNote ? <div className="pill pill--ok" style={{ marginTop: 10 }}>{pushNote}</div> : null}
+      </section>
+
+      <section className="card">
+        <p className="card__title">Instalar en el móvil</p>
+        <p className="small muted">
+          Añade EntreDos a tu pantalla de inicio para abrirla a pantalla completa, como cualquier app, y recibir
+          avisos.
+        </p>
+        <button type="button" className="btn btn--primary btn--sm" style={{ marginTop: 12 }} onClick={requestInstall}>
+          📲 Instalar EntreDos
+        </button>
+        {installNote ? <p className="tiny muted" style={{ marginTop: 10 }}>{installNote}</p> : null}
+      </section>
 
       <form className="card stack" onSubmit={saveProfile}>
         <p className="card__title">Tu perfil</p>
@@ -156,6 +385,7 @@ export default function Settings({ onGoTo }) {
             ))}
           </datalist>
         </label>
+        {me.city ? <p className="tiny muted">{cityLabel(me.city)}</p> : null}
         <button className="btn btn--primary btn--sm" type="submit" disabled={busy}>
           Guardar perfil
         </button>
@@ -263,6 +493,8 @@ export default function Settings({ onGoTo }) {
           ) : null}
         </div>
       </section>
+
+      <p className="tiny muted center">EntreDos · hecho para cualquier pareja que se elige 💞</p>
     </div>
   );
 }
