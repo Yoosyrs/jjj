@@ -63,6 +63,27 @@ export function readPairLink() {
   return '';
 }
 
+/** ¿La URL trae un intento de invitación aunque el código no sea válido? */
+export function hasInviteParam() {
+  try {
+    const params = new URLSearchParams(window.location.search);
+    for (const key of PARAMS) {
+      const value = String(params.get(key) || '').trim();
+      if (value) return true;
+    }
+    const hash = window.location.hash.replace(/^#/, '');
+    if (hash) {
+      const fromHash = new URLSearchParams(hash);
+      for (const key of PARAMS) {
+        if (String(fromHash.get(key) || '').trim()) return true;
+      }
+    }
+  } catch {
+    /* sin URL disponible */
+  }
+  return false;
+}
+
 /** Quita el código de la barra de direcciones (ya lo tenemos guardado). */
 export function clearPairLink() {
   try {

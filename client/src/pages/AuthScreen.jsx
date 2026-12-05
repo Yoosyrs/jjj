@@ -1,10 +1,11 @@
 import React, { useState } from 'react';
 import { api } from '../api.js';
 import { cryptoAvailable } from '../crypto.js';
-import { extractCode, formatCode } from '../share.js';
+import { extractCode, formatCode, hasInviteParam } from '../share.js';
 
 export default function AuthScreen({ onAuth, inviteCode = '' }) {
   const invited = extractCode(inviteCode);
+  const [brokenLink] = useState(() => !invited && hasInviteParam());
   const [mode, setMode] = useState('register');
   const [form, setForm] = useState({ name: '', email: '', password: '' });
   const [busy, setBusy] = useState(false);
@@ -40,6 +41,16 @@ export default function AuthScreen({ onAuth, inviteCode = '' }) {
           <span>
             <b>Te han invitado a su espacio.</b> Crea tu cuenta (o entra si ya tienes) y te vinculamos solos con el
             código <b>{formatCode(invited)}</b>.
+          </span>
+        </div>
+      ) : null}
+
+      {brokenLink ? (
+        <div className="invite-banner">
+          <span aria-hidden="true">⚠️</span>
+          <span>
+            <b>El enlace de invitación llegó incompleto.</b> Pídele a tu pareja que te lo mande otra vez desde
+            Ajustes → Código y enlace para invitar, o que te pase el código a mano.
           </span>
         </div>
       ) : null}
