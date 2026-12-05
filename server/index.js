@@ -424,7 +424,7 @@ app.post('/api/messages', requireAuth, (req, res) => {
   if (!user.pairId) return res.status(400).json({ error: 'Necesitas una pareja para escribir.' });
   const iv = String(req.body?.iv || '');
   const ct = String(req.body?.ct || '');
-  if (!/^[A-Za-z0-9+/=]{8,64}$/.test(iv) || !/^[A-Za-z0-9+/=]{8,20000}$/.test(ct)) {
+  if (!CIPHER_IV.test(iv) || !CIPHER_CT.test(ct)) {
     return res.status(400).json({ error: 'Mensaje cifrado no válido.' });
   }
   const message = {
@@ -464,12 +464,28 @@ app.post('/api/typing', requireAuth, (req, res) => {
 
 /* ------------------------------------------------------------- memories */
 
+const CIPHER_IV = /^[A-Za-z0-9+/=]{8,64}$/;
+const CIPHER_CT = /^[A-Za-z0-9+/=]{8,20000}$/;
+
+const publicMemory = (m) => ({
+  id: m.id,
+  authorId: m.authorId,
+  icon: m.icon,
+  date: m.date,
+  iv: m.iv,
+  ct: m.ct,
+  noteIv: m.noteIv || null,
+  noteCt: m.noteCt || null,
+  createdAt: m.createdAt,
+});
+
 app.get('/api/memories', requireAuth, (req, res) => {
   const user = req.user;
   if (!user.pairId) return res.json({ memories: [] });
   const memories = db.memories
     .filter((m) => m.pairId === user.pairId)
-    .map((m) => ({ id: m.id, authorId: m.authorId, emoji: m.emoji, iv: m.iv, ct: m.ct, createdAt: m.createdAt }));
+    .sort((a, b) => String(b.date).localeCompare(String(a.date)))
+    .map(publicMemory);
   res.json({ memories });
 });
 
@@ -478,23 +494,33 @@ app.post('/api/memories', requireAuth, (req, res) => {
   if (!user.pairId) return res.status(400).json({ error: 'Necesitas una pareja para guardar recuerdos.' });
   const iv = String(req.body?.iv || '');
   const ct = String(req.body?.ct || '');
-  const emoji = String(req.body?.emoji || '💞').slice(0, 8);
-  if (!/^[A-Za-z0-9+/=]{8,64}$/.test(iv) || !/^[A-Za-z0-9+/=]{8,20000}$/.test(ct)) {
+  const icon = String(req.body?.icon || '💞').slice(0, 8);
+  const noteIv = req.body?.noteIv ? String(req.body.noteIv) : null;
+  const noteCt = req.body?.noteCt ? String(req.body.noteCt) : null;
+  if (!CIPHER_IV.test(iv) || !CIPHER_CT.test(ct)) {
     return res.status(400).json({ error: 'Recuerdo cifrado no válido.' });
   }
+  if ((noteIv && !CIPHER_IV.test(noteIv)) || (noteCt && !CIPHER_CT.test(noteCt))) {
+    return res.status(400).json({ error: 'Nota cifrada no válida.' });
+  }
+  const rawDate = String(req.body?.date || '').slice(0, 10);
+  const date = /^\d{4}-\d{2}-\d{2}$/.test(rawDate) ? rawDate : new Date().toISOString().slice(0, 10);
   const memory = {
     id: uid('r'),
     pairId: user.pairId,
     authorId: user.id,
-    emoji,
+    icon,
+    date,
     iv,
     ct,
+    noteIv: noteIv && noteCt ? noteIv : null,
+    noteCt: noteIv && noteCt ? noteCt : null,
     createdAt: new Date().toISOString(),
   };
   db.memories.push(memory);
   save();
-  notifyPair(findPair(user.pairId), 'memory', { id: memory.id, reason: 'created' });
-  res.status(201).json({ id: memory.id, createdAt: memory.createdAt });
+  notifyPair(findPair(user.pairId), 'memory', publicMemory(memory));
+  res.status(201).json(publicMemory(memory));
 });
 
 app.delete('/api/memories/:id', requireAuth, (req, res) => {
@@ -515,7 +541,7 @@ app.post('/api/daily/answer', requireAuth, (req, res) => {
   if (!pair) return res.status(400).json({ error: 'Necesitas una pareja para responder.' });
   const iv = String(req.body?.iv || '');
   const ct = String(req.body?.ct || '');
-  if (!/^[A-Za-z0-9+/=]{8,64}$/.test(iv) || !/^[A-Za-z0-9+/=]{8,20000}$/.test(ct)) {
+  if (!CIPHER_IV.test(iv) || !CIPHER_CT.test(ct)) {
     return res.status(400).json({ error: 'Respuesta cifrada no válida.' });
   }
   pair.daily = pair.daily || {};
