@@ -330,7 +330,7 @@ app.post('/api/pair/create', requireAuth, (req, res) => {
   res.status(201).json(statePayload(user));
 });
 
-app.post('/api/pair/join', rateLimit(40, 10 * 60 * 1000), (req, res) => {
+app.post('/api/pair/join', requireAuth, rateLimit(40, 10 * 60 * 1000), (req, res) => {
   const user = req.user;
   if (user.pairId) return res.status(409).json({ error: 'Ya tienes una pareja vinculada.' });
   const codeHash = String(req.body?.codeHash || '');
