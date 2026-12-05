@@ -1,5 +1,6 @@
-import React, { createContext, useCallback, useContext, useEffect, useMemo, useRef, useState } from 'react';
+import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { api } from './api.js';
+import { AppCtx } from './context.js';
 import { deriveKey, normalizeCode } from './crypto.js';
 import { secretStore } from './secret.js';
 import { initials } from './utils.js';
@@ -10,9 +11,6 @@ import Home from './pages/Home.jsx';
 import Chat from './pages/Chat.jsx';
 import Memories from './pages/Memories.jsx';
 import Settings from './pages/Settings.jsx';
-
-export const AppCtx = createContext(null);
-export const useApp = () => useContext(AppCtx);
 
 const TABS = [
   { id: 'home', label: 'Inicio', icon: '💞' },
