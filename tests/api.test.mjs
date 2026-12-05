@@ -230,6 +230,63 @@ test('flujo completo de pareja con contenido cifrado', async () => {
   assert.equal(noMessages.data.messages.length, 0);
 });
 
+test('notificaciones push y tema por usuario', async () => {
+  const user = await request('/api/auth/register', {
+    method: 'POST',
+    body: { name: 'Nora', email: 'nora@example.com', password: 'secreto123' },
+  });
+  assert.equal(user.status, 201);
+
+  const key = await request('/api/push/key', { cookie: user.cookie });
+  assert.equal(key.status, 200);
+  assert.ok(typeof key.data.publicKey === 'string' && key.data.publicKey.length > 20);
+
+  const invalid = await request('/api/push/subscribe', {
+    method: 'POST',
+    cookie: user.cookie,
+    body: { endpoint: 'http://no-es-seguro', keys: { p256dh: 'corto', auth: 'x' } },
+  });
+  assert.equal(invalid.status, 400);
+
+  const endpoint = 'https://push.example.com/send/abc123def456';
+  const subscribed = await request('/api/push/subscribe', {
+    method: 'POST',
+    cookie: user.cookie,
+    body: { endpoint, keys: { p256dh: 'B'.repeat(40), auth: 'C'.repeat(16) } },
+  });
+  assert.equal(subscribed.status, 201);
+  assert.equal(subscribed.data.subscriptions, 1);
+
+  const status = await request('/api/push/status', { cookie: user.cookie });
+  assert.equal(status.data.subscriptions, 1);
+
+  const unsubscribed = await request('/api/push/unsubscribe', {
+    method: 'POST',
+    cookie: user.cookie,
+    body: { endpoint },
+  });
+  assert.equal(unsubscribed.data.subscriptions, 0);
+
+  const theme = await request('/api/me', {
+    method: 'PATCH',
+    cookie: user.cookie,
+    body: { theme: 'medianoche' },
+  });
+  assert.equal(theme.status, 200);
+  assert.equal(theme.data.me.theme, 'medianoche');
+
+  const invalidTheme = await request('/api/me', {
+    method: 'PATCH',
+    cookie: user.cookie,
+    body: { theme: 'NO VALIDO' },
+  });
+  assert.equal(invalidTheme.status, 400);
+
+  const cleared = await request('/api/me', { method: 'PATCH', cookie: user.cookie, body: { theme: null } });
+  assert.equal(cleared.status, 200);
+  assert.equal(cleared.data.me.theme, null);
+});
+
 test('acceso sin sesión y credenciales incorrectas', async () => {
   const anonymous = await request('/api/messages');
   assert.equal(anonymous.status, 401);
