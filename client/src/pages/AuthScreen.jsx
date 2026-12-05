@@ -141,10 +141,22 @@ export default function AuthScreen({ onAuth, inviteCode = '', notice = '' }) {
 
           {error ? <div className="alert">{error}</div> : null}
           {error && mode === 'login' ? (
-            <p className="tiny muted">
-              ¿Es tu primera vez después de una actualización? Pulsa «Crear cuenta» con el mismo correo y vuelve a
-              unirte con el código de tu pareja.
-            </p>
+            <div className="stack" style={{ gap: 8 }}>
+              <p className="tiny muted">
+                ¿Tu cuenta desapareció tras una actualización? Créala otra vez con este mismo correo y te devolvemos a
+                tu espacio de siempre.
+              </p>
+              <button
+                type="button"
+                className="btn btn--ghost btn--block"
+                onClick={() => {
+                  setMode('register');
+                  setError('');
+                }}
+              >
+                Crear mi cuenta con este correo
+              </button>
+            </div>
           ) : null}
           {!secure ? (
             <div className="alert">
