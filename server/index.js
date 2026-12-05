@@ -1,0 +1,597 @@
+import crypto from 'node:crypto';
+import fs from 'node:fs';
+import path from 'node:path';
+import { fileURLToPath } from 'node:url';
+import express from 'express';
+import { db, save } from './store.js';
+import { questionForDay, dayKey } from './questions.js';
+
+const __dirname = path.dirname(fileURLToPath(import.meta.url));
+const app = express();
+const PORT = Number(process.env.PORT) || 3000;
+const SESSION_COOKIE = 'ed_sess';
+const DAY = 86400000;
+
+app.disable('x-powered-by');
+app.set('trust proxy', 1);
+app.use(express.json({ limit: '512kb' }));
+
+/* ---------------------------------------------------------------- helpers */
+
+const sha256 = (value) => crypto.createHash('sha256').update(String(value)).digest('hex');
+const b64url = (buf) => Buffer.from(buf).toString('base64url');
+const uid = (prefix) => `${prefix}_${crypto.randomBytes(9).toString('hex')}`;
+
+if (!db.meta.sessionSecret) {
+  db.meta.sessionSecret = crypto.randomBytes(32).toString('hex');
+  save();
+}
+
+function safeEqual(a, b) {
+  const ba = Buffer.from(String(a));
+  const bb = Buffer.from(String(b));
+  if (ba.length !== bb.length) return false;
+  return crypto.timingSafeEqual(ba, bb);
+}
+
+function signToken(userId) {
+  const body = b64url(JSON.stringify({ uid: userId, exp: Date.now() + 60 * DAY }));
+  const sig = crypto.createHmac('sha256', db.meta.sessionSecret).update(body).digest('base64url');
+  return `${body}.${sig}`;
+}
+
+function readToken(token) {
+  if (!token || typeof token !== 'string') return null;
+  const [body, sig] = token.split('.');
+  if (!body || !sig) return null;
+  const expected = crypto.createHmac('sha256', db.meta.sessionSecret).update(body).digest('base64url');
+  if (!safeEqual(expected, sig)) return null;
+  try {
+    const payload = JSON.parse(Buffer.from(body, 'base64url').toString('utf8'));
+    if (!payload?.uid || !payload?.exp || payload.exp < Date.now()) return null;
+    return payload.uid;
+  } catch {
+    return null;
+  }
+}
+
+function parseCookies(req) {
+  const header = req.headers.cookie;
+  if (!header) return {};
+  const out = {};
+  for (const part of header.split(';')) {
+    const idx = part.indexOf('=');
+    if (idx === -1) continue;
+    out[part.slice(0, idx).trim()] = decodeURIComponent(part.slice(idx + 1).trim());
+  }
+  return out;
+}
+
+function setSession(res, userId) {
+  const secure = process.env.NODE_ENV === 'production' || process.env.FORCE_SECURE_COOKIES === '1';
+  const attrs = [
+    `${SESSION_COOKIE}=${signToken(userId)}`,
+    'Path=/',
+    'HttpOnly',
+    'SameSite=Lax',
+    `Max-Age=${60 * 60 * 24 * 30}`,
+  ];
+  if (secure) attrs.push('Secure');
+  res.append('Set-Cookie', attrs.join('; '));
+}
+
+function clearSession(res) {
+  res.append('Set-Cookie', `${SESSION_COOKIE}=; Path=/; HttpOnly; SameSite=Lax; Max-Age=0`);
+}
+
+function hashPassword(password, salt = crypto.randomBytes(16).toString('hex')) {
+  const derived = crypto.scryptSync(password, salt, 64).toString('hex');
+  return { salt, hash: derived };
+}
+
+function checkPassword(user, password) {
+  try {
+    const { hash } = hashPassword(password, user.salt);
+    return safeEqual(hash, user.passwordHash);
+  } catch {
+    return false;
+  }
+}
+
+const publicUser = (user) => ({
+  id: user.id,
+  name: user.name,
+  mood: user.mood || null,
+  city: user.city || null,
+  lastSeenAt: user.lastSeenAt || null,
+  joinedAt: user.createdAt,
+});
+
+const findUser = (id) => db.users.find((u) => u.id === id) || null;
+const findPair = (id) => db.pairs.find((p) => p.id === id) || null;
+const partnerOf = (user) => {
+  const pair = user?.pairId ? findPair(user.pairId) : null;
+  if (!pair) return null;
+  const otherId = pair.members.find((m) => m !== user.id);
+  return otherId ? findUser(otherId) : null;
+};
+
+/* ----------------------------------------------------------- rate limits */
+
+const attempts = new Map();
+function rateLimit(max, windowMs) {
+  return (req, res, next) => {
+    const key = `${req.ip}:${req.path}`;
+    const now = Date.now();
+    const entry = attempts.get(key);
+    if (!entry || entry.reset < now) {
+      attempts.set(key, { count: 1, reset: now + windowMs });
+      return next();
+    }
+    entry.count += 1;
+    if (entry.count > max) {
+      return res.status(429).json({ error: 'Demasiados intentos. Espera unos minutos e inténtalo de nuevo.' });
+    }
+    next();
+  };
+}
+
+/* ------------------------------------------------------------ middleware */
+
+function requireAuth(req, res, next) {
+  const token = parseCookies(req)[SESSION_COOKIE];
+  const userId = readToken(token);
+  const user = userId ? findUser(userId) : null;
+  if (!user) return res.status(401).json({ error: 'Sesión no válida' });
+  req.user = user;
+  if (!user.lastSeenAt || Date.now() - Date.parse(user.lastSeenAt) > 30000) {
+    user.lastSeenAt = new Date().toISOString();
+    save();
+  }
+  next();
+}
+
+/* --------------------------------------------------------------- stream */
+
+const streams = new Map();
+
+function sseSend(userId, event, payload) {
+  const set = streams.get(userId);
+  if (!set) return;
+  const chunk = `event: ${event}\ndata: ${JSON.stringify(payload)}\n\n`;
+  for (const res of set) {
+    try {
+      res.write(chunk);
+    } catch {
+      set.delete(res);
+    }
+  }
+}
+
+function notifyPair(pair, event, payload) {
+  if (!pair) return;
+  for (const memberId of pair.members) sseSend(memberId, event, payload);
+}
+
+/* ----------------------------------------------------------------- state */
+
+function dailyAnswers(pair) {
+  const q = questionForDay();
+  const store = (pair.daily && pair.daily[q.dateKey]) || {};
+  return {
+    ...q,
+    answers: pair.members.map((memberId) => {
+      const answer = store[memberId];
+      return answer ? { userId: memberId, iv: answer.iv, ct: answer.ct, at: answer.at } : null;
+    }),
+  };
+}
+
+function pairSummary(pair) {
+  if (!pair) return null;
+  return {
+    id: pair.id,
+    createdAt: pair.createdAt,
+    anniversary: pair.anniversary || null,
+    nextMeetAt: pair.nextMeetAt || null,
+    members: pair.members.length,
+    pendingInvite: pair.members.length < 2,
+  };
+}
+
+function statePayload(user) {
+  const pair = user.pairId ? findPair(user.pairId) : null;
+  const partner = partnerOf(user);
+  return {
+    user: publicUser(user),
+    partner: partner ? publicUser(partner) : null,
+    pair: pairSummary(pair),
+    question: pair && partner ? dailyAnswers(pair) : null,
+    serverTime: new Date().toISOString(),
+  };
+}
+
+/* ------------------------------------------------------------------ auth */
+
+app.post('/api/auth/register', rateLimit(20, 10 * 60 * 1000), (req, res) => {
+  const name = String(req.body?.name || '').trim().slice(0, 40);
+  const email = String(req.body?.email || '').trim().toLowerCase().slice(0, 160);
+  const password = String(req.body?.password || '');
+
+  if (name.length < 2) return res.status(400).json({ error: 'Escribe tu nombre (mínimo 2 letras).' });
+  if (!/^[^\s@]+@[^\s@]+\.[^\s@]{2,}$/.test(email)) return res.status(400).json({ error: 'Ese correo no parece válido.' });
+  if (password.length < 8) return res.status(400).json({ error: 'La contraseña necesita al menos 8 caracteres.' });
+  if (db.users.some((u) => u.email === email)) return res.status(409).json({ error: 'Ya existe una cuenta con ese correo.' });
+
+  const { salt, hash } = hashPassword(password);
+  const user = {
+    id: uid('u'),
+    name,
+    email,
+    salt,
+    passwordHash: hash,
+    createdAt: new Date().toISOString(),
+    lastSeenAt: new Date().toISOString(),
+    pairId: null,
+    mood: null,
+    city: null,
+  };
+  db.users.push(user);
+  save();
+  setSession(res, user.id);
+  res.status(201).json(statePayload(user));
+});
+
+app.post('/api/auth/login', rateLimit(30, 10 * 60 * 1000), (req, res) => {
+  const email = String(req.body?.email || '').trim().toLowerCase();
+  const password = String(req.body?.password || '');
+  const user = db.users.find((u) => u.email === email);
+  if (!user || !checkPassword(user, password)) {
+    return res.status(401).json({ error: 'Correo o contraseña incorrectos.' });
+  }
+  setSession(res, user.id);
+  res.json(statePayload(user));
+});
+
+app.post('/api/auth/logout', (req, res) => {
+  clearSession(res);
+  res.json({ ok: true });
+});
+
+/* ----------------------------------------------------------------- state */
+
+app.get('/api/state', requireAuth, (req, res) => {
+  res.json(statePayload(req.user));
+});
+
+app.get('/api/health', (req, res) => {
+  res.json({ ok: true, users: db.users.length, pairs: db.pairs.length });
+});
+
+/* ------------------------------------------------------------- profile */
+
+app.patch('/api/me', requireAuth, (req, res) => {
+  const user = req.user;
+  if (typeof req.body?.name === 'string') {
+    const name = req.body.name.trim().slice(0, 40);
+    if (name.length < 2) return res.status(400).json({ error: 'El nombre es demasiado corto.' });
+    user.name = name;
+  }
+  if (req.body?.city !== undefined) {
+    const city = req.body.city;
+    if (city === null) {
+      user.city = null;
+    } else {
+      const name = String(city?.name || '').trim().slice(0, 60);
+      const lat = Number(city?.lat);
+      const lng = Number(city?.lng);
+      if (!name || !Number.isFinite(lat) || !Number.isFinite(lng)) {
+        return res.status(400).json({ error: 'Ciudad no válida.' });
+      }
+      user.city = { name, lat, lng, tz: String(city?.tz || '').slice(0, 60) };
+    }
+  }
+  if (req.body?.mood !== undefined) {
+    const mood = req.body.mood;
+    if (mood === null) {
+      user.mood = null;
+    } else {
+      const emoji = String(mood?.emoji || '').slice(0, 8);
+      const label = String(mood?.label || '').slice(0, 40);
+      if (!emoji || !label) return res.status(400).json({ error: 'Estado de ánimo no válido.' });
+      user.mood = { emoji, label, at: new Date().toISOString() };
+    }
+  }
+  save();
+  notifyPair(user.pairId ? findPair(user.pairId) : null, 'state', { reason: 'profile' });
+  res.json(statePayload(user));
+});
+
+/* ------------------------------------------------------------------ pair */
+
+app.post('/api/pair/create', requireAuth, (req, res) => {
+  const user = req.user;
+  if (user.pairId) return res.status(409).json({ error: 'Ya tienes una pareja vinculada.' });
+  const codeHash = String(req.body?.codeHash || '');
+  if (!/^[a-f0-9]{64}$/.test(codeHash)) return res.status(400).json({ error: 'Código no válido.' });
+
+  const pair = {
+    id: uid('p'),
+    codeHash,
+    createdAt: new Date().toISOString(),
+    members: [user.id],
+    anniversary: null,
+    nextMeetAt: null,
+    daily: {},
+  };
+  db.pairs.push(pair);
+  user.pairId = pair.id;
+  save();
+  res.status(201).json(statePayload(user));
+});
+
+app.post('/api/pair/join', rateLimit(40, 10 * 60 * 1000), (req, res) => {
+  const user = req.user;
+  if (user.pairId) return res.status(409).json({ error: 'Ya tienes una pareja vinculada.' });
+  const codeHash = String(req.body?.codeHash || '');
+  if (!/^[a-f0-9]{64}$/.test(codeHash)) return res.status(400).json({ error: 'Código no válido.' });
+
+  const pair = db.pairs.find((p) => p.codeHash === codeHash);
+  if (!pair) return res.status(404).json({ error: 'No encontramos ninguna pareja con ese código.' });
+  if (pair.members.length >= 2) return res.status(409).json({ error: 'Ese código ya fue usado por otra persona.' });
+
+  pair.members.push(user.id);
+  user.pairId = pair.id;
+  save();
+  notifyPair(pair, 'state', { reason: 'paired' });
+  res.json(statePayload(user));
+});
+
+// Verifica (sin revelar el código al servidor) que el código introducido es el de la pareja.
+app.post('/api/pair/verify', requireAuth, (req, res) => {
+  const user = req.user;
+  const pair = user.pairId ? findPair(user.pairId) : null;
+  if (!pair) return res.status(400).json({ error: 'Todavía no tienes pareja vinculada.' });
+  const codeHash = String(req.body?.codeHash || '');
+  res.json({ ok: pair.codeHash === codeHash });
+});
+
+app.patch('/api/pair', requireAuth, (req, res) => {
+  const user = req.user;
+  const pair = user.pairId ? findPair(user.pairId) : null;
+  if (!pair) return res.status(400).json({ error: 'Todavía no tienes pareja vinculada.' });
+
+  if (req.body?.anniversary !== undefined) {
+    const value = req.body.anniversary;
+    if (value === null || value === '') {
+      pair.anniversary = null;
+    } else {
+      const ts = Date.parse(value);
+      if (Number.isNaN(ts)) return res.status(400).json({ error: 'Fecha no válida.' });
+      pair.anniversary = new Date(ts).toISOString();
+    }
+  }
+  if (req.body?.nextMeetAt !== undefined) {
+    const value = req.body.nextMeetAt;
+    if (value === null || value === '') {
+      pair.nextMeetAt = null;
+    } else {
+      const ts = Date.parse(value);
+      if (Number.isNaN(ts)) return res.status(400).json({ error: 'Fecha no válida.' });
+      pair.nextMeetAt = new Date(ts).toISOString();
+    }
+  }
+  save();
+  notifyPair(pair, 'state', { reason: 'pair' });
+  res.json(statePayload(user));
+});
+
+app.post('/api/pair/unlink', requireAuth, (req, res) => {
+  const user = req.user;
+  const pair = user.pairId ? findPair(user.pairId) : null;
+  if (pair) {
+    for (const memberId of pair.members) {
+      const member = findUser(memberId);
+      if (member) member.pairId = null;
+    }
+    db.pairs = db.pairs.filter((p) => p.id !== pair.id);
+    db.messages = db.messages.filter((m) => m.pairId !== pair.id);
+    db.memories = db.memories.filter((m) => m.pairId !== pair.id);
+    notifyPair(pair, 'state', { reason: 'unlinked' });
+  }
+  user.pairId = null;
+  save();
+  res.json(statePayload(user));
+});
+
+/* -------------------------------------------------------------- messages */
+
+const MAX_MESSAGES_PER_PAIR = 4000;
+
+app.get('/api/messages', requireAuth, (req, res) => {
+  const user = req.user;
+  if (!user.pairId) return res.json({ messages: [] });
+  const limit = Math.min(Number(req.query.limit) || 300, 500);
+  const list = db.messages
+    .filter((m) => m.pairId === user.pairId)
+    .slice(-limit)
+    .map((m) => ({ id: m.id, senderId: m.senderId, iv: m.iv, ct: m.ct, createdAt: m.createdAt, kind: m.kind || 'text' }));
+  res.json({ messages: list });
+});
+
+app.post('/api/messages', requireAuth, (req, res) => {
+  const user = req.user;
+  if (!user.pairId) return res.status(400).json({ error: 'Necesitas una pareja para escribir.' });
+  const iv = String(req.body?.iv || '');
+  const ct = String(req.body?.ct || '');
+  if (!/^[A-Za-z0-9+/=]{8,64}$/.test(iv) || !/^[A-Za-z0-9+/=]{8,20000}$/.test(ct)) {
+    return res.status(400).json({ error: 'Mensaje cifrado no válido.' });
+  }
+  const message = {
+    id: uid('m'),
+    pairId: user.pairId,
+    senderId: user.id,
+    iv,
+    ct,
+    kind: 'text',
+    createdAt: new Date().toISOString(),
+  };
+  db.messages.push(message);
+  const pairMessages = db.messages.filter((m) => m.pairId === user.pairId);
+  if (pairMessages.length > MAX_MESSAGES_PER_PAIR) {
+    const remove = new Set(pairMessages.slice(0, pairMessages.length - MAX_MESSAGES_PER_PAIR).map((m) => m.id));
+    db.messages = db.messages.filter((m) => !remove.has(m.id));
+  }
+  save();
+  const pair = findPair(user.pairId);
+  notifyPair(pair, 'message', {
+    id: message.id,
+    senderId: message.senderId,
+    iv: message.iv,
+    ct: message.ct,
+    createdAt: message.createdAt,
+    senderName: user.name,
+  });
+  res.status(201).json({ id: message.id, createdAt: message.createdAt });
+});
+
+app.post('/api/typing', requireAuth, (req, res) => {
+  const user = req.user;
+  if (!user.pairId) return res.json({ ok: true });
+  notifyPair(findPair(user.pairId), 'typing', { userId: user.id, name: user.name, at: Date.now() });
+  res.json({ ok: true });
+});
+
+/* ------------------------------------------------------------- memories */
+
+app.get('/api/memories', requireAuth, (req, res) => {
+  const user = req.user;
+  if (!user.pairId) return res.json({ memories: [] });
+  const memories = db.memories
+    .filter((m) => m.pairId === user.pairId)
+    .map((m) => ({ id: m.id, authorId: m.authorId, emoji: m.emoji, iv: m.iv, ct: m.ct, createdAt: m.createdAt }));
+  res.json({ memories });
+});
+
+app.post('/api/memories', requireAuth, (req, res) => {
+  const user = req.user;
+  if (!user.pairId) return res.status(400).json({ error: 'Necesitas una pareja para guardar recuerdos.' });
+  const iv = String(req.body?.iv || '');
+  const ct = String(req.body?.ct || '');
+  const emoji = String(req.body?.emoji || '💞').slice(0, 8);
+  if (!/^[A-Za-z0-9+/=]{8,64}$/.test(iv) || !/^[A-Za-z0-9+/=]{8,20000}$/.test(ct)) {
+    return res.status(400).json({ error: 'Recuerdo cifrado no válido.' });
+  }
+  const memory = {
+    id: uid('r'),
+    pairId: user.pairId,
+    authorId: user.id,
+    emoji,
+    iv,
+    ct,
+    createdAt: new Date().toISOString(),
+  };
+  db.memories.push(memory);
+  save();
+  notifyPair(findPair(user.pairId), 'memory', { id: memory.id, reason: 'created' });
+  res.status(201).json({ id: memory.id, createdAt: memory.createdAt });
+});
+
+app.delete('/api/memories/:id', requireAuth, (req, res) => {
+  const user = req.user;
+  const memory = db.memories.find((m) => m.id === req.params.id && m.pairId === user.pairId);
+  if (!memory) return res.status(404).json({ error: 'Recuerdo no encontrado.' });
+  db.memories = db.memories.filter((m) => m.id !== memory.id);
+  save();
+  notifyPair(findPair(user.pairId), 'memory', { id: memory.id, reason: 'deleted' });
+  res.json({ ok: true });
+});
+
+/* ---------------------------------------------------------------- daily */
+
+app.post('/api/daily/answer', requireAuth, (req, res) => {
+  const user = req.user;
+  const pair = user.pairId ? findPair(user.pairId) : null;
+  if (!pair) return res.status(400).json({ error: 'Necesitas una pareja para responder.' });
+  const iv = String(req.body?.iv || '');
+  const ct = String(req.body?.ct || '');
+  if (!/^[A-Za-z0-9+/=]{8,64}$/.test(iv) || !/^[A-Za-z0-9+/=]{8,20000}$/.test(ct)) {
+    return res.status(400).json({ error: 'Respuesta cifrada no válida.' });
+  }
+  pair.daily = pair.daily || {};
+  const key = dayKey();
+  pair.daily[key] = { ...(pair.daily[key] || {}), [user.id]: { iv, ct, at: new Date().toISOString() } };
+  // conserva solo 60 días
+  const keys = Object.keys(pair.daily).sort();
+  for (const old of keys.slice(0, Math.max(0, keys.length - 60))) delete pair.daily[old];
+  save();
+  notifyPair(pair, 'state', { reason: 'daily' });
+  res.json(statePayload(user));
+});
+
+/* --------------------------------------------------------------- stream */
+
+app.get('/api/events', requireAuth, (req, res) => {
+  res.writeHead(200, {
+    'Content-Type': 'text/event-stream',
+    'Cache-Control': 'no-cache, no-transform',
+    Connection: 'keep-alive',
+    'X-Accel-Buffering': 'no',
+  });
+  res.write('retry: 4000\n\n');
+  const userId = req.user.id;
+  if (!streams.has(userId)) streams.set(userId, new Set());
+  streams.get(userId).add(res);
+
+  const heartbeat = setInterval(() => {
+    try {
+      res.write(': ping\n\n');
+    } catch {
+      /* ignore */
+    }
+  }, 25000);
+
+  req.on('close', () => {
+    clearInterval(heartbeat);
+    const set = streams.get(userId);
+    if (set) {
+      set.delete(res);
+      if (set.size === 0) streams.delete(userId);
+    }
+  });
+});
+
+/* ---------------------------------------------------------------- static */
+
+app.use('/api', (req, res) => res.status(404).json({ error: 'Ruta no encontrada' }));
+
+const distDir = path.join(__dirname, '..', 'client', 'dist');
+const indexHtml = path.join(distDir, 'index.html');
+
+if (fs.existsSync(indexHtml)) {
+  app.use(
+    express.static(distDir, {
+      index: false,
+      maxAge: '1h',
+      setHeaders: (res, filePath) => {
+        if (filePath.endsWith('index.html')) res.setHeader('Cache-Control', 'no-cache');
+      },
+    }),
+  );
+  app.use((req, res, next) => {
+    if (req.method !== 'GET' && req.method !== 'HEAD') return next();
+    res.sendFile(indexHtml, (err) => err && next(err));
+  });
+} else {
+  app.use((req, res) => res.status(503).type('text/plain').send('Ejecuta "npm run build" para generar el cliente.'));
+}
+
+app.use((err, req, res, _next) => {
+  console.error('[error]', err?.message || err);
+  if (res.headersSent) return res.end();
+  res.status(500).json({ error: 'Algo salió mal. Inténtalo de nuevo.' });
+});
+
+app.listen(PORT, '0.0.0.0', () => {
+  console.log(`EntreDos escuchando en http://0.0.0.0:${PORT}`);
+});
