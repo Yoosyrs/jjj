@@ -1,0 +1,40 @@
+{
+  "name": "EntreDos · el espacio privado de tu pareja",
+  "short_name": "EntreDos",
+  "description": "Chat cifrado de extremo a extremo, recuerdos, estados de ánimo y cuenta atrás para volver a verse.",
+  "id": "/",
+  "start_url": "/",
+  "scope": "/",
+  "display": "standalone",
+  "display_override": ["standalone", "minimal-ui"],
+  "orientation": "portrait",
+  "background_color": "#190812",
+  "theme_color": "#190812",
+  "lang": "es",
+  "dir": "ltr",
+  "categories": ["social", "lifestyle"],
+  "icons": [
+    {
+      "src": "/icons/icon-192.png",
+      "sizes": "192x192",
+      "type": "image/png",
+      "purpose": "any"
+    },
+    {
+      "src": "/icons/icon-512.png",
+      "sizes": "512x512",
+      "type": "image/png",
+      "purpose": "any"
+    },
+    {
+      "src": "/icons/icon-maskable-512.png",
+      "sizes": "512x512",
+      "type": "image/png",
+      "purpose": "maskable"
+    }
+  ],
+  "shortcuts": [
+    { "name": "Chat", "short_name": "Chat", "url": "/?tab=chat" },
+    { "name": "Recuerdos", "short_name": "Recuerdos", "url": "/?tab=memories" }
+  ]
+}
