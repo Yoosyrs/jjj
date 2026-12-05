@@ -83,12 +83,15 @@ export default function More({ onGoTo, onCall }) {
             <span>{initials(partner?.name)}</span>
           </div>
         </div>
-        {question ? (
-          <button type="button" className="widget widget--question" onClick={() => onGoTo('home')}>
-            <span className="widget__label">Pregunta del día</span>
-            <span className="widget__value widget__value--sm">{question.text || question.question || 'Responded juntos'}</span>
-          </button>
-        ) : null}
+        <button type="button" className="widget widget--question" onClick={() => onGoTo('home')}>
+          <span className="widget__label">Pregunta del día</span>
+          <span className="widget__value widget__value--sm">
+            {question ? question.text || question.question || 'Responded juntos' : 'Responded hoy y comparad'}
+          </span>
+          {question ? null : (
+            <span className="widget__hint">{partner ? 'Pendiente de responder' : 'Invita a tu pareja'}</span>
+          )}
+        </button>
       </section>
 
       <div className="widgets">

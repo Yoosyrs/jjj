@@ -1152,3 +1152,57 @@
     width: min(520px, calc(100% - 40px));
   }
 }
+
+/* ------------------------------- enlace de invitación */
+
+.invite-banner {
+  display: flex;
+  gap: 10px;
+  align-items: flex-start;
+  padding: 14px 16px;
+  border-radius: 18px;
+  background: linear-gradient(135deg, rgba(255, 95, 158, 0.22), rgba(255, 178, 107, 0.16));
+  border: 1px solid rgba(255, 95, 158, 0.45);
+  font-size: 0.88rem;
+  line-height: 1.45;
+  color: var(--ink);
+  box-shadow: 0 10px 26px rgba(255, 95, 158, 0.18);
+}
+
+.invite-banner b {
+  color: var(--accent);
+}
+
+.share-grid {
+  display: grid;
+  gap: 10px;
+  grid-template-columns: 1fr;
+  margin-top: 12px;
+}
+
+.share-grid .btn {
+  text-align: center;
+  text-decoration: none;
+}
+
+.link-preview {
+  margin-top: 12px;
+  padding: 10px 12px;
+  border-radius: 14px;
+  background: rgba(255, 255, 255, 0.06);
+  border: 1px dashed rgba(255, 255, 255, 0.22);
+  font-size: 0.72rem;
+  word-break: break-all;
+  color: var(--ink-soft);
+  user-select: all;
+  -webkit-user-select: all;
+}
+
+@media (min-width: 420px) {
+  .share-grid {
+    grid-template-columns: 1fr 1fr;
+  }
+  .share-grid .btn:first-child {
+    grid-column: 1 / -1;
+  }
+}
