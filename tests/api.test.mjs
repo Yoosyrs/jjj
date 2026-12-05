@@ -309,3 +309,54 @@ test('acceso sin sesión y credenciales incorrectas', async () => {
   });
   assert.equal(duplicate.status, 409);
 });
+
+test('quien ya creó su espacio vacío puede unirse al de su pareja', async () => {
+  const ownCode = sha256('ABCDE-FGH23-JKLMN-PQR45-STUVW');
+  const partnerCode = sha256('WXY23-ZABCD-EFG45-HJKLM-NPQR2');
+
+  const first = await request('/api/auth/register', {
+    method: 'POST',
+    body: { name: 'Cris', email: 'cris@example.com', password: 'secreto123' },
+  });
+  assert.equal(first.status, 201);
+  const partnerPair = await request('/api/pair/create', {
+    method: 'POST',
+    body: { codeHash: partnerCode },
+    cookie: first.cookie,
+  });
+  assert.equal(partnerPair.status, 201);
+
+  const second = await request('/api/auth/register', {
+    method: 'POST',
+    body: { name: 'Dani', email: 'dani@example.com', password: 'secreto123' },
+  });
+  assert.equal(second.status, 201);
+
+  // Dani crea su propio espacio sin querer...
+  const own = await request('/api/pair/create', {
+    method: 'POST',
+    body: { codeHash: ownCode },
+    cookie: second.cookie,
+  });
+  assert.equal(own.status, 201);
+  assert.equal(own.data.pair.pendingInvite, true);
+
+  // ...y después se une al de Cris con el código de ella.
+  const joined = await request('/api/pair/join', {
+    method: 'POST',
+    body: { codeHash: partnerCode },
+    cookie: second.cookie,
+  });
+  assert.equal(joined.status, 200, 'se une aunque ya tuviera un espacio propio vacío');
+  assert.equal(joined.data.pair.id, partnerPair.data.pair.id);
+  assert.equal(joined.data.pair.members, 2);
+  assert.equal(joined.data.partner.name, 'Cris');
+
+  // Ya vinculado, no puede volver a unirse a otro espacio.
+  const again = await request('/api/pair/join', {
+    method: 'POST',
+    body: { codeHash: ownCode },
+    cookie: second.cookie,
+  });
+  assert.equal(again.status, 409, 'con pareja vinculada no se cambia de espacio');
+});
