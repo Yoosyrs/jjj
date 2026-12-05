@@ -14,15 +14,25 @@ import Home from './pages/Home.jsx';
 import Chat from './pages/Chat.jsx';
 import Memories from './pages/Memories.jsx';
 import Settings from './pages/Settings.jsx';
+import More from './pages/More.jsx';
+import Goals from './pages/Goals.jsx';
+import Anniversaries from './pages/Anniversaries.jsx';
+import Diary from './pages/Diary.jsx';
+import Photos from './pages/Photos.jsx';
+import Calls from './pages/Calls.jsx';
+import Help from './pages/Help.jsx';
+import { playRing, playTone } from './sound.js';
 
 const TABS = [
   { id: 'home', label: 'Inicio', icon: '💞' },
   { id: 'chat', label: 'Chat', icon: '💬' },
   { id: 'memories', label: 'Recuerdos', icon: '📸' },
+  { id: 'more', label: 'Más', icon: '✨' },
   { id: 'settings', label: 'Nosotros', icon: '🫶' },
 ];
 
-const VALID_TABS = new Set(TABS.map((tab) => tab.id));
+const EXTRA_TABS = ['goals', 'diary', 'anniversaries', 'photos', 'calls', 'help'];
+const VALID_TABS = new Set([...TABS.map((tab) => tab.id), ...EXTRA_TABS]);
 
 function Splash() {
   return (
@@ -160,11 +170,56 @@ export default function App() {
     };
   }, []);
 
+  const [call, setCall] = useState(null);
+  const [incoming, setIncoming] = useState(null);
+  const soundRef = useRef('campanilla');
+
+  useEffect(() => {
+    soundRef.current = state?.user?.sound || 'campanilla';
+  }, [state?.user?.sound]);
+
+  // Llamadas entrantes: aviso para contestar desde cualquier pantalla.
+  useEffect(() => {
+    if (!userId) return undefined;
+    return subscribe((name, data) => {
+      if (name !== 'call' || !data || data.from === userId) return;
+      if (data.type === 'invite') {
+        setIncoming({ video: Boolean(data.payload?.video), name: data.name || 'Tu pareja' });
+        playRing();
+      }
+      if (data.type === 'decline' || data.type === 'hangup') setIncoming(null);
+    });
+  }, [userId, subscribe]);
+
+  const startCall = useCallback(
+    ({ video } = {}) => {
+      if (!state?.partner) return;
+      setIncoming(null);
+      setCall({ role: 'caller', video: Boolean(video) });
+    },
+    [state?.partner],
+  );
+
+  const acceptCall = useCallback(() => {
+    const video = Boolean(incoming?.video);
+    setIncoming(null);
+    setCall({ role: 'callee', video });
+  }, [incoming]);
+
+  const declineCall = useCallback(async () => {
+    setIncoming(null);
+    try {
+      await api('/call/signal', { method: 'POST', body: { type: 'decline', payload: {} } });
+    } catch {
+      /* si falla, el aviso desaparece igualmente */
+    }
+  }, []);
+
   // Eventos en tiempo real (mensajes, "escribiendo…", cambios compartidos).
   useEffect(() => {
     if (!userId) return undefined;
     const source = new EventSource('/api/events');
-    const names = ['message', 'typing', 'state', 'memory'];
+    const names = ['message', 'typing', 'state', 'memory', 'call', 'goals', 'anniversaries', 'code', 'diary'];
     const handlers = names.map((name) => {
       const handler = (event) => {
         let data = null;
@@ -174,6 +229,7 @@ export default function App() {
           data = null;
         }
         listeners.current.forEach((fn) => fn(name, data));
+        if (name === 'message' && data && data.senderId !== userId) playTone(soundRef.current);
         if (name === 'state') refresh();
         if (name === 'message' && data && data.senderId !== userId) {
           if (tabRef.current !== 'chat') {
@@ -436,8 +492,14 @@ export default function App() {
         ) : null}
 
         <main className="view" key={tab}>
-          {tab === 'home' && <Home onGoTo={setTab} />}
-          {tab === 'chat' && <Chat />}
+          {tab === 'home' && <Home onGoTo={setTab} onCall={startCall} />}
+          {tab === 'chat' && <Chat onCall={startCall} />}
+          {tab === 'more' && <More onGoTo={setTab} onCall={startCall} />}
+          {tab === 'goals' && <Goals />}
+          {tab === 'diary' && <Diary />}
+          {tab === 'anniversaries' && <Anniversaries />}
+          {tab === 'photos' && <Photos />}
+          {tab === 'help' && <Help />}
           {tab === 'memories' && <Memories />}
           {tab === 'settings' && <Settings onGoTo={setTab} />}
         </main>
@@ -486,6 +548,28 @@ export default function App() {
             ))}
           </div>
         </nav>
+
+        {incoming && !call ? (
+          <div className="incoming" role="dialog" aria-modal="true" aria-label="Llamada entrante">
+            <span className="incoming__ring" aria-hidden="true">
+              {incoming.video ? '📹' : '📞'}
+            </span>
+            <div className="incoming__text">
+              <strong>{incoming.name} te está llamando</strong>
+              <span className="tiny muted">{incoming.video ? 'Videollamada' : 'Llamada de voz'}</span>
+            </div>
+            <div className="row" style={{ gap: 8 }}>
+              <button type="button" className="btn btn--danger btn--sm" onClick={declineCall}>
+                Rechazar
+              </button>
+              <button type="button" className="btn btn--primary btn--sm" onClick={acceptCall}>
+                Contestar
+              </button>
+            </div>
+          </div>
+        ) : null}
+
+        {call ? <Calls session={call} onEnd={() => setCall(null)} /> : null}
       </div>
     </AppCtx.Provider>
   );
