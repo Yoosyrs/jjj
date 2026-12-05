@@ -8,6 +8,7 @@ const EMPTY = () => ({
   pairs: [],
   messages: [],
   memories: [],
+  pushSubs: [],
 });
 
 function resolveDir() {
@@ -39,6 +40,7 @@ function load() {
       ...base,
       ...parsed,
       meta: { ...base.meta, ...(parsed.meta || {}) },
+      pushSubs: Array.isArray(parsed.pushSubs) ? parsed.pushSubs : [],
     };
   } catch {
     return EMPTY();

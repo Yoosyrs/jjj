@@ -3,6 +3,7 @@ import fs from 'node:fs';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 import express from 'express';
+import webpush from 'web-push';
 import { db, save } from './store.js';
 import { questionForDay, dayKey } from './questions.js';
 
@@ -26,6 +27,13 @@ if (!db.meta.sessionSecret) {
   db.meta.sessionSecret = crypto.randomBytes(32).toString('hex');
   save();
 }
+
+// Claves VAPID para notificaciones push (se generan una vez y se reutilizan).
+if (!db.meta.vapid?.publicKey || !db.meta.vapid?.privateKey) {
+  db.meta.vapid = webpush.generateVAPIDKeys();
+  save();
+}
+webpush.setVapidDetails('mailto:hola@entredos.app', db.meta.vapid.publicKey, db.meta.vapid.privateKey);
 
 function safeEqual(a, b) {
   const ba = Buffer.from(String(a));
@@ -103,6 +111,7 @@ const publicUser = (user) => ({
   name: user.name,
   mood: user.mood || null,
   city: user.city || null,
+  theme: user.theme || null,
   lastSeenAt: user.lastSeenAt || null,
   joinedAt: user.createdAt,
 });
@@ -171,6 +180,46 @@ function sseSend(userId, event, payload) {
 function notifyPair(pair, event, payload) {
   if (!pair) return;
   for (const memberId of pair.members) sseSend(memberId, event, payload);
+}
+
+/* --------------------------------------------------------- notifications */
+
+const pushSubsOf = (userId) => db.pushSubs.filter((sub) => sub.userId === userId);
+
+async function pushToUser(userId, payload) {
+  const subs = pushSubsOf(userId);
+  if (!subs.length) return 0;
+  let sent = 0;
+  await Promise.all(
+    subs.map(async (sub) => {
+      try {
+        await webpush.sendNotification(
+          { endpoint: sub.endpoint, keys: sub.keys },
+          JSON.stringify(payload),
+          { TTL: 3600 },
+        );
+        sent += 1;
+      } catch (err) {
+        // 404/410: el navegador invalidó la suscripción.
+        if (err?.statusCode === 404 || err?.statusCode === 410) {
+          db.pushSubs = db.pushSubs.filter((item) => item.id !== sub.id);
+          save();
+        } else {
+          console.warn('[push] no se pudo enviar:', err?.statusCode || err?.message);
+        }
+      }
+    }),
+  );
+  return sent;
+}
+
+function pushToPartner(pair, senderId, payload) {
+  if (!pair) return;
+  for (const memberId of pair.members) {
+    if (memberId !== senderId) {
+      pushToUser(memberId, payload).catch(() => {});
+    }
+  }
 }
 
 /* ----------------------------------------------------------------- state */
@@ -268,6 +317,59 @@ app.get('/api/health', (req, res) => {
   res.json({ ok: true, users: db.users.length, pairs: db.pairs.length });
 });
 
+/* --------------------------------------------------------- push (avisos) */
+
+app.get('/api/push/key', requireAuth, (req, res) => {
+  res.json({ publicKey: db.meta.vapid.publicKey });
+});
+
+app.get('/api/push/status', requireAuth, (req, res) => {
+  res.json({ subscriptions: pushSubsOf(req.user.id).length });
+});
+
+app.post('/api/push/subscribe', requireAuth, (req, res) => {
+  const endpoint = String(req.body?.endpoint || '');
+  const p256dh = String(req.body?.keys?.p256dh || '');
+  const auth = String(req.body?.keys?.auth || '');
+  if (
+    !/^https:\/\/[^\s]{10,600}$/.test(endpoint) ||
+    !/^[A-Za-z0-9_-]{20,200}$/.test(p256dh) ||
+    !/^[A-Za-z0-9_-]{8,100}$/.test(auth)
+  ) {
+    return res.status(400).json({ error: 'Suscripción de notificaciones no válida.' });
+  }
+  const user = req.user;
+  db.pushSubs = db.pushSubs.filter((sub) => sub.endpoint !== endpoint);
+  db.pushSubs.push({
+    id: uid('n'),
+    userId: user.id,
+    endpoint,
+    keys: { p256dh, auth },
+    createdAt: new Date().toISOString(),
+  });
+  save();
+  res.status(201).json({ ok: true, subscriptions: pushSubsOf(user.id).length });
+});
+
+app.post('/api/push/unsubscribe', requireAuth, (req, res) => {
+  const endpoint = String(req.body?.endpoint || '');
+  db.pushSubs = db.pushSubs.filter(
+    (sub) => !(sub.userId === req.user.id && (endpoint ? sub.endpoint === endpoint : false)),
+  );
+  save();
+  res.json({ ok: true, subscriptions: pushSubsOf(req.user.id).length });
+});
+
+app.post('/api/push/test', requireAuth, async (req, res) => {
+  const sent = await pushToUser(req.user.id, {
+    title: 'EntreDos 💞',
+    body: 'Las notificaciones funcionan: aquí estaré cuando te escriba.',
+    url: '/',
+    tag: 'entredos-test',
+  });
+  res.json({ ok: true, sent });
+});
+
 /* ------------------------------------------------------------- profile */
 
 app.patch('/api/me', requireAuth, (req, res) => {
@@ -300,6 +402,15 @@ app.patch('/api/me', requireAuth, (req, res) => {
       const label = String(mood?.label || '').slice(0, 40);
       if (!emoji || !label) return res.status(400).json({ error: 'Estado de ánimo no válido.' });
       user.mood = { emoji, label, at: new Date().toISOString() };
+    }
+  }
+  if (req.body?.theme !== undefined) {
+    if (req.body.theme === null) {
+      user.theme = null;
+    } else {
+      const theme = String(req.body.theme).trim();
+      if (!/^[a-z0-9-]{2,24}$/.test(theme)) return res.status(400).json({ error: 'Tema no válido.' });
+      user.theme = theme;
     }
   }
   save();
@@ -344,6 +455,12 @@ app.post('/api/pair/join', requireAuth, rateLimit(40, 10 * 60 * 1000), (req, res
   user.pairId = pair.id;
   save();
   notifyPair(pair, 'state', { reason: 'paired' });
+  pushToPartner(pair, user.id, {
+    title: `${user.name} se ha unido 💞`,
+    body: 'Ya podéis escribir y cifrar mensajes juntos.',
+    url: '/?tab=chat',
+    tag: 'entredos-paired',
+  });
   res.json(statePayload(user));
 });
 
@@ -452,6 +569,13 @@ app.post('/api/messages', requireAuth, (req, res) => {
     createdAt: message.createdAt,
     senderName: user.name,
   });
+  pushToPartner(pair, user.id, {
+    title: `${user.name} te ha escrito 💌`,
+    body: 'Tienes un mensaje cifrado esperándote.',
+    url: '/?tab=chat',
+    tag: `entredos-msg-${message.id}`,
+    kind: 'message',
+  });
   res.status(201).json({ id: message.id, createdAt: message.createdAt });
 });
 
@@ -520,6 +644,13 @@ app.post('/api/memories', requireAuth, (req, res) => {
   db.memories.push(memory);
   save();
   notifyPair(findPair(user.pairId), 'memory', publicMemory(memory));
+  pushToPartner(findPair(user.pairId), user.id, {
+    title: `${user.name} guardó un recuerdo ✨`,
+    body: 'Abrid juntos vuestra historia.',
+    url: '/?tab=memories',
+    tag: `entredos-mem-${memory.id}`,
+    kind: 'memory',
+  });
   res.status(201).json(publicMemory(memory));
 });
 
