@@ -556,6 +556,9 @@ export default function Settings({ onGoTo }) {
             >
               ❓ Ayuda con el código
             </button>
+            <button type="button" className="btn btn--ghost btn--sm" onClick={() => onGoTo?.('users')}>
+              👥 Ver usuarios
+            </button>
             <button type="button" className="btn btn--ghost btn--sm" onClick={requestCode} disabled={codeBusy}>
               {codeBusy ? '…' : '📨 Pedírselo a mi pareja'}
             </button>

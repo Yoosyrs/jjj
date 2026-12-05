@@ -1206,3 +1206,88 @@
     grid-column: 1 / -1;
   }
 }
+
+/* ---------------------------------------------------------- usuarios */
+.people {
+  list-style: none;
+  margin: 0;
+  padding: 0;
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+}
+
+.person {
+  display: flex;
+  align-items: center;
+  gap: 12px;
+  padding: 10px 12px;
+  border-radius: 16px;
+  background: var(--surface-2, rgba(255, 255, 255, 0.06));
+  border: 1px solid var(--line, rgba(255, 255, 255, 0.1));
+}
+
+.person--me {
+  border-color: var(--accent, #ff7aa8);
+}
+
+.person__avatar {
+  position: relative;
+  display: grid;
+  place-items: center;
+  width: 40px;
+  height: 40px;
+  flex: 0 0 40px;
+  border-radius: 50%;
+  font-weight: 700;
+  font-size: 0.9rem;
+  background: linear-gradient(135deg, #ff9dc0, #b48bff);
+  color: #2a0d1c;
+}
+
+.person__dot {
+  position: absolute;
+  right: -1px;
+  bottom: -1px;
+  width: 11px;
+  height: 11px;
+  border-radius: 50%;
+  background: #3ddc84;
+  border: 2px solid var(--surface-1, #1b1020);
+}
+
+.person__body {
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+  min-width: 0;
+  flex: 1 1 auto;
+}
+
+.person__name {
+  font-size: 0.95rem;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+.person__mood {
+  font-size: 0.9rem;
+}
+
+.person__badge {
+  flex: 0 0 auto;
+  padding: 4px 10px;
+  border-radius: 999px;
+  font-size: 0.7rem;
+  font-weight: 600;
+  letter-spacing: 0.02em;
+  background: rgba(255, 255, 255, 0.08);
+  color: var(--muted, rgba(255, 255, 255, 0.7));
+  white-space: nowrap;
+}
+
+.person__badge--on {
+  background: linear-gradient(135deg, #ff9dc0, #b48bff);
+  color: #2a0d1c;
+}
