@@ -18,7 +18,7 @@ const DAY = 86400000;
 
 app.disable('x-powered-by');
 app.set('trust proxy', 1);
-app.use(express.json({ limit: '512kb' }));
+app.use(express.json({ limit: '6mb' }));
 
 /* ---------------------------------------------------------------- helpers */
 
@@ -115,6 +115,8 @@ const publicUser = (user) => ({
   mood: user.mood || null,
   city: user.city || null,
   theme: user.theme || null,
+  sound: user.sound || null,
+  anim: user.anim || null,
   lastSeenAt: user.lastSeenAt || null,
   joinedAt: user.createdAt,
 });
@@ -416,6 +418,18 @@ app.patch('/api/me', requireAuth, (req, res) => {
       user.theme = theme;
     }
   }
+  for (const field of ['sound', 'anim']) {
+    if (req.body?.[field] === undefined) continue;
+    if (req.body[field] === null) {
+      user[field] = null;
+      continue;
+    }
+    const value = String(req.body[field]).trim();
+    if (!/^[a-z0-9-]{2,24}$/.test(value)) {
+      return res.status(400).json({ error: 'Esa opción no es válida.' });
+    }
+    user[field] = value;
+  }
   save();
   notifyPair(user.pairId ? findPair(user.pairId) : null, 'state', { reason: 'profile' });
   res.json(statePayload(user));
@@ -517,6 +531,8 @@ app.post('/api/pair/unlink', requireAuth, (req, res) => {
     db.pairs = db.pairs.filter((p) => p.id !== pair.id);
     db.messages = db.messages.filter((m) => m.pairId !== pair.id);
     db.memories = db.memories.filter((m) => m.pairId !== pair.id);
+    db.goals = db.goals.filter((g) => g.pairId !== pair.id);
+    db.anniversaries = db.anniversaries.filter((a) => a.pairId !== pair.id);
     notifyPair(pair, 'state', { reason: 'unlinked' });
   }
   user.pairId = null;
@@ -544,7 +560,9 @@ app.post('/api/messages', requireAuth, (req, res) => {
   if (!user.pairId) return res.status(400).json({ error: 'Necesitas una pareja para escribir.' });
   const iv = String(req.body?.iv || '');
   const ct = String(req.body?.ct || '');
-  if (!CIPHER_IV.test(iv) || !CIPHER_CT.test(ct)) {
+  const kind = req.body?.kind === 'photo' ? 'photo' : 'text';
+  const ctPattern = kind === 'photo' ? CIPHER_CT_PHOTO : CIPHER_CT;
+  if (!CIPHER_IV.test(iv) || !ctPattern.test(ct)) {
     return res.status(400).json({ error: 'Mensaje cifrado no válido.' });
   }
   const message = {
@@ -553,7 +571,7 @@ app.post('/api/messages', requireAuth, (req, res) => {
     senderId: user.id,
     iv,
     ct,
-    kind: 'text',
+    kind,
     createdAt: new Date().toISOString(),
   };
   db.messages.push(message);
@@ -569,12 +587,13 @@ app.post('/api/messages', requireAuth, (req, res) => {
     senderId: message.senderId,
     iv: message.iv,
     ct: message.ct,
+    kind: message.kind,
     createdAt: message.createdAt,
     senderName: user.name,
   });
   pushToPartner(pair, user.id, {
     title: `${user.name} te ha escrito 💌`,
-    body: 'Tienes un mensaje cifrado esperándote.',
+    body: kind === 'photo' ? 'Te ha enviado una foto cifrada.' : 'Tienes un mensaje cifrado esperándote.',
     url: '/?tab=chat',
     tag: `entredos-msg-${message.id}`,
     kind: 'message',
@@ -593,6 +612,7 @@ app.post('/api/typing', requireAuth, (req, res) => {
 
 const CIPHER_IV = /^[A-Za-z0-9+/=]{8,64}$/;
 const CIPHER_CT = /^[A-Za-z0-9+/=]{8,20000}$/;
+const CIPHER_CT_PHOTO = /^[A-Za-z0-9+/=]{8,4000000}$/;
 
 const publicMemory = (m) => ({
   id: m.id,
@@ -603,6 +623,9 @@ const publicMemory = (m) => ({
   ct: m.ct,
   noteIv: m.noteIv || null,
   noteCt: m.noteCt || null,
+  photoIv: m.photoIv || null,
+  photoCt: m.photoCt || null,
+  frame: m.frame || null,
   createdAt: m.createdAt,
 });
 
@@ -630,6 +653,12 @@ app.post('/api/memories', requireAuth, (req, res) => {
   if ((noteIv && !CIPHER_IV.test(noteIv)) || (noteCt && !CIPHER_CT.test(noteCt))) {
     return res.status(400).json({ error: 'Nota cifrada no válida.' });
   }
+  const photoIv = req.body?.photoIv ? String(req.body.photoIv) : null;
+  const photoCt = req.body?.photoCt ? String(req.body.photoCt) : null;
+  const frame = req.body?.frame ? String(req.body.frame).slice(0, 20) : null;
+  if (photoIv && (!CIPHER_IV.test(photoIv) || !CIPHER_CT_PHOTO.test(photoCt || ''))) {
+    return res.status(400).json({ error: 'Foto cifrada no válida.' });
+  }
   const rawDate = String(req.body?.date || '').slice(0, 10);
   const date = /^\d{4}-\d{2}-\d{2}$/.test(rawDate) ? rawDate : new Date().toISOString().slice(0, 10);
   const memory = {
@@ -642,6 +671,9 @@ app.post('/api/memories', requireAuth, (req, res) => {
     ct,
     noteIv: noteIv && noteCt ? noteIv : null,
     noteCt: noteIv && noteCt ? noteCt : null,
+    photoIv: photoIv && photoCt ? photoIv : null,
+    photoCt: photoIv && photoCt ? photoCt : null,
+    frame: photoIv && photoCt ? frame : null,
     createdAt: new Date().toISOString(),
   };
   db.memories.push(memory);
@@ -719,6 +751,220 @@ app.get('/api/events', requireAuth, (req, res) => {
       if (set.size === 0) streams.delete(userId);
     }
   });
+});
+
+/* -------------------------------------------------- metas y aniversarios */
+
+const goalsOf = (pairId) => db.goals.filter((g) => g.pairId === pairId);
+const anniversariesOf = (pairId) => db.anniversaries.filter((a) => a.pairId === pairId);
+
+app.get('/api/goals', requireAuth, (req, res) => {
+  if (!req.user.pairId) return res.json({ goals: [] });
+  res.json({ goals: goalsOf(req.user.pairId) });
+});
+
+app.post('/api/goals', requireAuth, (req, res) => {
+  const user = req.user;
+  const pair = user.pairId ? findPair(user.pairId) : null;
+  if (!pair) return res.status(400).json({ error: 'Necesitas una pareja para compartir metas.' });
+  const title = String(req.body?.title || '').trim().slice(0, 140);
+  if (title.length < 2) return res.status(400).json({ error: 'Escribe la meta (mínimo 2 letras).' });
+  const goal = {
+    id: uid('g'),
+    pairId: pair.id,
+    title,
+    emoji: String(req.body?.emoji || '🎯').slice(0, 8),
+    done: false,
+    by: user.id,
+    createdAt: new Date().toISOString(),
+  };
+  db.goals.push(goal);
+  save();
+  notifyPair(pair, 'goals', { reason: 'created', id: goal.id });
+  res.status(201).json({ goal });
+});
+
+app.patch('/api/goals/:id', requireAuth, (req, res) => {
+  const user = req.user;
+  const goal = db.goals.find((g) => g.id === req.params.id && g.pairId === user.pairId);
+  if (!goal) return res.status(404).json({ error: 'Meta no encontrada.' });
+  if (req.body?.title !== undefined) {
+    const title = String(req.body.title).trim().slice(0, 140);
+    if (title.length < 2) return res.status(400).json({ error: 'Título demasiado corto.' });
+    goal.title = title;
+  }
+  if (req.body?.done !== undefined) {
+    goal.done = Boolean(req.body.done);
+    goal.doneAt = goal.done ? new Date().toISOString() : null;
+    goal.doneBy = goal.done ? user.id : null;
+  }
+  save();
+  notifyPair(findPair(user.pairId), 'goals', { reason: 'updated', id: goal.id });
+  res.json({ goal });
+});
+
+app.delete('/api/goals/:id', requireAuth, (req, res) => {
+  const user = req.user;
+  const before = db.goals.length;
+  db.goals = db.goals.filter((g) => !(g.id === req.params.id && g.pairId === user.pairId));
+  if (db.goals.length === before) return res.status(404).json({ error: 'Meta no encontrada.' });
+  save();
+  notifyPair(findPair(user.pairId), 'goals', { reason: 'deleted' });
+  res.json({ ok: true });
+});
+
+app.get('/api/anniversaries', requireAuth, (req, res) => {
+  if (!req.user.pairId) return res.json({ anniversaries: [] });
+  res.json({ anniversaries: anniversariesOf(req.user.pairId) });
+});
+
+app.post('/api/anniversaries', requireAuth, (req, res) => {
+  const user = req.user;
+  const pair = user.pairId ? findPair(user.pairId) : null;
+  if (!pair) return res.status(400).json({ error: 'Necesitas una pareja para guardar fechas.' });
+  const title = String(req.body?.title || '').trim().slice(0, 80);
+  if (title.length < 2) return res.status(400).json({ error: 'Ponle un nombre a la fecha.' });
+  const rawDate = String(req.body?.date || '').slice(0, 10);
+  if (!/^\d{4}-\d{2}-\d{2}$/.test(rawDate)) return res.status(400).json({ error: 'Fecha no válida.' });
+  const item = {
+    id: uid('a'),
+    pairId: pair.id,
+    title,
+    date: rawDate,
+    emoji: String(req.body?.emoji || '💗').slice(0, 8),
+    yearly: req.body?.yearly !== false,
+    by: user.id,
+    createdAt: new Date().toISOString(),
+  };
+  db.anniversaries.push(item);
+  save();
+  notifyPair(pair, 'anniversaries', { reason: 'created', id: item.id });
+  res.status(201).json({ anniversary: item });
+});
+
+app.delete('/api/anniversaries/:id', requireAuth, (req, res) => {
+  const user = req.user;
+  const before = db.anniversaries.length;
+  db.anniversaries = db.anniversaries.filter(
+    (a) => !(a.id === req.params.id && a.pairId === user.pairId),
+  );
+  if (db.anniversaries.length === before) return res.status(404).json({ error: 'Fecha no encontrada.' });
+  save();
+  notifyPair(findPair(user.pairId), 'anniversaries', { reason: 'deleted' });
+  res.json({ ok: true });
+});
+
+/* ---------------------------------------------------------- diario privado */
+
+const publicDiary = (entry) => ({
+  id: entry.id,
+  date: entry.date,
+  mood: entry.mood || null,
+  iv: entry.iv,
+  ct: entry.ct,
+  createdAt: entry.createdAt,
+});
+
+app.get('/api/diary', requireAuth, (req, res) => {
+  const entries = db.diary
+    .filter((entry) => entry.userId === req.user.id)
+    .sort((a, b) => String(b.date).localeCompare(String(a.date)))
+    .slice(0, 200)
+    .map(publicDiary);
+  res.json({ entries });
+});
+
+app.post('/api/diary', requireAuth, (req, res) => {
+  const iv = String(req.body?.iv || '');
+  const ct = String(req.body?.ct || '');
+  if (!CIPHER_IV.test(iv) || !CIPHER_CT.test(ct)) {
+    return res.status(400).json({ error: 'Entrada cifrada no válida.' });
+  }
+  const rawDate = String(req.body?.date || '').slice(0, 10);
+  const entry = {
+    id: uid('d'),
+    userId: req.user.id,
+    date: /^\d{4}-\d{2}-\d{2}$/.test(rawDate) ? rawDate : new Date().toISOString().slice(0, 10),
+    mood: String(req.body?.mood || '').slice(0, 8) || null,
+    iv,
+    ct,
+    createdAt: new Date().toISOString(),
+  };
+  db.diary.push(entry);
+  save();
+  res.status(201).json({ entry: publicDiary(entry) });
+});
+
+app.delete('/api/diary/:id', requireAuth, (req, res) => {
+  const before = db.diary.length;
+  db.diary = db.diary.filter((entry) => !(entry.id === req.params.id && entry.userId === req.user.id));
+  if (db.diary.length === before) return res.status(404).json({ error: 'Entrada no encontrada.' });
+  save();
+  res.json({ ok: true });
+});
+
+/* ------------------------------------------------------- fotos del chat */
+
+app.get('/api/photos', requireAuth, (req, res) => {
+  if (!req.user.pairId) return res.json({ photos: [] });
+  const photos = db.messages
+    .filter((m) => m.pairId === req.user.pairId && m.kind === 'photo')
+    .slice(-60)
+    .map((m) => ({ id: m.id, senderId: m.senderId, iv: m.iv, ct: m.ct, createdAt: m.createdAt }));
+  res.json({ photos });
+});
+
+/* ------------------------------------------------------------- llamadas */
+
+const callSignals = new Map();
+const CALL_TYPES = new Set(['invite', 'accept', 'decline', 'offer', 'answer', 'ice', 'hangup']);
+
+app.get('/api/call/state', requireAuth, (req, res) => {
+  if (!req.user.pairId) return res.json({ signal: null });
+  const last = callSignals.get(req.user.pairId) || null;
+  res.json({ signal: last && last.from !== req.user.id ? last : null });
+});
+
+app.post('/api/call/signal', requireAuth, (req, res) => {
+  const user = req.user;
+  const pair = user.pairId ? findPair(user.pairId) : null;
+  if (!pair) return res.status(400).json({ error: 'Necesitas una pareja para llamar.' });
+  const type = String(req.body?.type || '');
+  if (!CALL_TYPES.has(type)) return res.status(400).json({ error: 'Señal de llamada no válida.' });
+  const payload = req.body?.payload && typeof req.body.payload === 'object' ? req.body.payload : {};
+  const signal = { type, from: user.id, name: user.name, payload, at: Date.now() };
+  callSignals.set(pair.id, signal);
+  notifyPair(pair, 'call', signal);
+  if (type === 'invite') {
+    pushToPartner(pair, user.id, {
+      title: `${user.name} te está llamando ${payload.video ? '📹' : '📞'}`,
+      body: 'Abre EntreDos para contestar.',
+      url: '/?tab=more&call=incoming',
+      tag: 'entredos-call',
+      kind: 'call',
+    });
+  }
+  res.json({ ok: true });
+});
+
+/* ------------------------------------------- ayuda con el código de pareja */
+
+app.post('/api/pair/request-code', requireAuth, async (req, res) => {
+  const user = req.user;
+  const pair = user.pairId ? findPair(user.pairId) : null;
+  const partner = partnerOf(user);
+  if (!pair || !partner) {
+    return res.status(400).json({ error: 'Todavía no hay nadie vinculado a tu espacio.' });
+  }
+  notifyPair(pair, 'code', { from: user.id, name: user.name, at: Date.now() });
+  const sent = await pushToUser(partner.id, {
+    title: `${user.name} necesita el código 💞`,
+    body: 'Ábrelo en Ajustes → Vuestro código secreto y compártelo.',
+    url: '/?tab=settings',
+    tag: 'entredos-code',
+    kind: 'code',
+  });
+  res.json({ ok: true, sent, partnerName: partner.name });
 });
 
 /* ---------------------------------------------------------------- static */
