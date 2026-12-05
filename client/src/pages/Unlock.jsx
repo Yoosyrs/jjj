@@ -3,7 +3,7 @@ import { api } from '../api.js';
 import { normalizeCode, sha256Hex, CODE_LENGTH } from '../crypto.js';
 import Help from './Help.jsx';
 
-export default function Unlock({ onUnlock, onSignOut }) {
+export default function Unlock({ onUnlock, onSignOut, onStartFresh }) {
   const [value, setValue] = useState('');
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState('');
@@ -80,6 +80,12 @@ export default function Unlock({ onUnlock, onSignOut }) {
       <p className="center small muted" style={{ marginTop: 18 }}>
         <button type="button" className="link-btn" onClick={() => setShowHelp(true)}>
           ❓ No tengo el código / no me acuerdo
+        </button>
+      </p>
+
+      <p className="center small muted" style={{ marginTop: 18 }}>
+        <button type="button" className="link-btn" onClick={onStartFresh}>
+          🆕 No tengo el código: empezar un espacio nuevo
         </button>
       </p>
 
