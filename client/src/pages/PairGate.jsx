@@ -1,6 +1,6 @@
 import React, { useState } from 'react';
 import { api } from '../api.js';
-import { generateCode, normalizeCode, sha256Hex } from '../crypto.js';
+import { generateCode, normalizeCode, sha256Hex, CODE_LENGTH } from '../crypto.js';
 
 export default function PairGate({ onReady, onSignOut }) {
   const [mode, setMode] = useState('choose');
@@ -28,8 +28,8 @@ export default function PairGate({ onReady, onSignOut }) {
     event.preventDefault();
     if (busy) return;
     const normalized = normalizeCode(value);
-    if (normalized.length !== 26) {
-      setError('El código tiene 26 caracteres (5 grupos). Revísalo e inténtalo otra vez.');
+    if (normalized.length !== CODE_LENGTH) {
+      setError('El código tiene 25 caracteres (5 grupos). Revísalo e inténtalo otra vez.');
       return;
     }
     setBusy(true);
