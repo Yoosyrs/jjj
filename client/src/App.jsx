@@ -22,6 +22,7 @@ import Diary from './pages/Diary.jsx';
 import Photos from './pages/Photos.jsx';
 import Calls from './pages/Calls.jsx';
 import Help from './pages/Help.jsx';
+import Users from './pages/Users.jsx';
 import { playRing, playTone } from './sound.js';
 
 const TABS = [
@@ -32,7 +33,7 @@ const TABS = [
   { id: 'settings', label: 'Nosotros', icon: '🫶' },
 ];
 
-const EXTRA_TABS = ['goals', 'diary', 'anniversaries', 'photos', 'calls', 'help'];
+const EXTRA_TABS = ['goals', 'diary', 'anniversaries', 'photos', 'calls', 'help', 'users'];
 const VALID_TABS = new Set([...TABS.map((tab) => tab.id), ...EXTRA_TABS]);
 
 function Splash() {
@@ -514,6 +515,7 @@ export default function App() {
           {tab === 'help' && <Help />}
           {tab === 'memories' && <Memories />}
           {tab === 'settings' && <Settings onGoTo={setTab} />}
+          {tab === 'users' && <Users onGoTo={setTab} />}
         </main>
 
         <div className="toasts" aria-live="polite">
