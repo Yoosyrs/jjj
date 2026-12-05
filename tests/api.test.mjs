@@ -273,7 +273,7 @@ test('notificaciones push y tema por usuario', async () => {
     body: { theme: 'medianoche' },
   });
   assert.equal(theme.status, 200);
-  assert.equal(theme.data.me.theme, 'medianoche');
+  assert.equal(theme.data.user.theme, 'medianoche');
 
   const invalidTheme = await request('/api/me', {
     method: 'PATCH',
@@ -284,7 +284,7 @@ test('notificaciones push y tema por usuario', async () => {
 
   const cleared = await request('/api/me', { method: 'PATCH', cookie: user.cookie, body: { theme: null } });
   assert.equal(cleared.status, 200);
-  assert.equal(cleared.data.me.theme, null);
+  assert.equal(cleared.data.user.theme, null);
 });
 
 test('acceso sin sesión y credenciales incorrectas', async () => {
