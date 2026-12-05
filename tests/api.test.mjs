@@ -310,6 +310,43 @@ test('acceso sin sesión y credenciales incorrectas', async () => {
   assert.equal(duplicate.status, 409);
 });
 
+test('un código válido funciona aunque el espacio aún no exista', async () => {
+  const code = 'MNPQR-STUVW-XYZ23-ABCDE-FGH45';
+  const codeHash = sha256(code);
+
+  const first = await request('/api/auth/register', {
+    method: 'POST',
+    body: { name: 'Eva', email: 'eva@example.com', password: 'secreto123' },
+  });
+  assert.equal(first.status, 201);
+
+  const joinedFirst = await request('/api/pair/join', {
+    method: 'POST',
+    body: { codeHash },
+    cookie: first.cookie,
+  });
+  assert.equal(joinedFirst.status, 200, 'el código válido siempre funciona');
+  assert.equal(joinedFirst.data.pair.members, 1);
+  assert.equal(joinedFirst.data.pair.pendingInvite, true);
+  const pairId = joinedFirst.data.pair.id;
+
+  const second = await request('/api/auth/register', {
+    method: 'POST',
+    body: { name: 'Fer', email: 'fer@example.com', password: 'secreto123' },
+  });
+  assert.equal(second.status, 201);
+
+  const joinedSecond = await request('/api/pair/join', {
+    method: 'POST',
+    body: { codeHash },
+    cookie: second.cookie,
+  });
+  assert.equal(joinedSecond.status, 200);
+  assert.equal(joinedSecond.data.pair.id, pairId, 'el mismo código lleva al mismo espacio');
+  assert.equal(joinedSecond.data.pair.members, 2);
+  assert.equal(joinedSecond.data.partner.name, 'Eva');
+});
+
 test('quien ya creó su espacio vacío puede unirse al de su pareja', async () => {
   const ownCode = sha256('ABCDE-FGH23-JKLMN-PQR45-STUVW');
   const partnerCode = sha256('WXY23-ZABCD-EFG45-HJKLM-NPQR2');
