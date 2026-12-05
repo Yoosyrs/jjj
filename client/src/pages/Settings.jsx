@@ -5,6 +5,8 @@ import { formatCode } from '../crypto.js';
 import { CITIES, cityLabel } from '../cities.js';
 import { formatDate } from '../utils.js';
 import { THEMES } from '../themes.js';
+import { TONES, playTone } from '../sound.js';
+import { ANIMS } from '../animations.js';
 import { compressImage } from '../wallpaper.js';
 import {
   pushSupported,
@@ -69,6 +71,10 @@ export default function Settings({ onGoTo }) {
   const [pushBusy, setPushBusy] = useState(false);
   const [pushNote, setPushNote] = useState('');
   const [installNote, setInstallNote] = useState('');
+  const [sound, setSound] = useState(me.sound || 'campanilla');
+  const [anim, setAnim] = useState(me.anim || 'suave');
+  const [codeNote, setCodeNote] = useState('');
+  const [codeBusy, setCodeBusy] = useState(false);
   const fileInput = useRef(null);
 
   const cityOptions = useMemo(() => CITIES.map((city) => `${city.name}, ${city.country}`), []);
@@ -178,6 +184,45 @@ export default function Settings({ onGoTo }) {
       setError(err.message);
     } finally {
       setPushBusy(false);
+    }
+  }
+
+  async function pickSound(next) {
+    setSound(next);
+    playTone(next);
+    try {
+      const updated = await api('/me', { method: 'PATCH', body: { sound: next } });
+      setState(updated);
+    } catch (err) {
+      setError(err.message);
+    }
+  }
+
+  async function pickAnim(next) {
+    setAnim(next);
+    try {
+      const updated = await api('/me', { method: 'PATCH', body: { anim: next } });
+      setState(updated);
+    } catch (err) {
+      setError(err.message);
+    }
+  }
+
+  async function requestCode() {
+    setCodeBusy(true);
+    setCodeNote('');
+    setError('');
+    try {
+      const result = await api('/pair/request-code', { method: 'POST' });
+      setCodeNote(
+        result.sent > 0
+          ? `Le hemos avisado a ${result.partnerName}. En cuanto lo vea, te lo manda.`
+          : `Aviso enviado a ${result.partnerName} dentro de la app. Si no lo ve, pídeselo por donde habléis.`,
+      );
+    } catch (err) {
+      setError(err.message);
+    } finally {
+      setCodeBusy(false);
     }
   }
 
@@ -295,6 +340,50 @@ export default function Settings({ onGoTo }) {
           />
         </div>
         {wallpaper ? <div className="wallpaper-preview" style={{ backgroundImage: `url(${wallpaper})` }} /> : null}
+      </section>
+
+      <section className="card">
+        <p className="card__title">Tonos y animaciones</p>
+        <p className="tiny muted">Toca un tono para escucharlo. Se usa cuando llega un mensaje con la app abierta.</p>
+        <div className="sound-grid" role="radiogroup" aria-label="Tono de aviso">
+          {TONES.map((tone) => (
+            <button
+              key={tone.id}
+              type="button"
+              role="radio"
+              aria-checked={sound === tone.id}
+              className={`sound ${sound === tone.id ? 'sound--active' : ''}`}
+              onClick={() => pickSound(tone.id)}
+            >
+              <span className="sound__emoji" aria-hidden="true">
+                {tone.emoji}
+              </span>
+              <span className="sound__name">{tone.name}</span>
+              <span className="sound__play" aria-hidden="true">
+                ▶
+              </span>
+            </button>
+          ))}
+        </div>
+
+        <div className="divider" style={{ margin: '16px 0' }} />
+
+        <p className="tiny muted">Animaciones de los mensajes. Elige el estilo que más os guste.</p>
+        <div className="anim-grid" role="radiogroup" aria-label="Animaciones">
+          {ANIMS.map((item) => (
+            <button
+              key={item.id}
+              type="button"
+              role="radio"
+              aria-checked={anim === item.id}
+              className={`anim-chip anim-chip--${item.id} ${anim === item.id ? 'anim-chip--active' : ''}`}
+              onClick={() => pickAnim(item.id)}
+            >
+              <span aria-hidden="true">{item.emoji}</span>
+              <span>{item.name}</span>
+            </button>
+          ))}
+        </div>
       </section>
 
       <section className="card">
@@ -434,6 +523,23 @@ export default function Settings({ onGoTo }) {
               {copied ? '¡Copiado!' : 'Copiar'}
             </button>
           </div>
+          <div className="row" style={{ gap: 10, marginTop: 12, flexWrap: 'wrap' }}>
+            <button
+              type="button"
+              className="btn btn--ghost btn--sm"
+              onClick={() => onGoTo?.('help')}
+            >
+              ❓ Ayuda con el código
+            </button>
+            <button type="button" className="btn btn--ghost btn--sm" onClick={requestCode} disabled={codeBusy}>
+              {codeBusy ? '…' : '📨 Pedírselo a mi pareja'}
+            </button>
+          </div>
+          {codeNote ? (
+            <p className="tiny muted" style={{ marginTop: 10 }}>
+              {codeNote}
+            </p>
+          ) : null}
           <p className="tiny muted" style={{ marginTop: 10 }}>
             Guárdalo en un lugar seguro y no lo compartas con nadie más que con tu pareja.
           </p>
