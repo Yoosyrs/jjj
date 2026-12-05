@@ -322,6 +322,42 @@ app.get('/api/health', (req, res) => {
   res.json({ ok: true, users: db.users.length, pairs: db.pairs.length });
 });
 
+/* ---------------------------------------------------------------- users */
+
+// Lista de personas registradas. Solo datos públicos de perfil:
+// nunca correo, hash de contraseña ni nada del contenido cifrado.
+app.get('/api/users', requireAuth, (req, res) => {
+  const me = req.user;
+  const users = db.users
+    .map((user) => {
+      const pair = user.pairId ? findPair(user.pairId) : null;
+      const isPartner = Boolean(pair && me.pairId && pair.id === me.pairId && user.id !== me.id);
+      return {
+        id: user.id,
+        name: user.name,
+        city: user.city || null,
+        mood: user.mood || null,
+        joinedAt: user.createdAt || null,
+        lastSeenAt: user.lastSeenAt || null,
+        paired: Boolean(pair && pair.members.length > 1),
+        isMe: user.id === me.id,
+        isPartner,
+      };
+    })
+    .sort((a, b) => {
+      if (a.isPartner !== b.isPartner) return a.isPartner ? -1 : 1;
+      if (a.isMe !== b.isMe) return a.isMe ? -1 : 1;
+      return String(a.name).localeCompare(String(b.name), 'es');
+    });
+
+  res.json({
+    users,
+    total: users.length,
+    pairedCount: users.filter((item) => item.paired).length,
+    waitingCount: users.filter((item) => !item.paired).length,
+  });
+});
+
 /* --------------------------------------------------------- push (avisos) */
 
 app.get('/api/push/key', requireAuth, (req, res) => {
@@ -358,8 +394,10 @@ app.post('/api/push/subscribe', requireAuth, (req, res) => {
 
 app.post('/api/push/unsubscribe', requireAuth, (req, res) => {
   const endpoint = String(req.body?.endpoint || '');
+  // Sin endpoint se dan de baja todas las suscripciones del usuario;
+  // antes esa llamada no borraba nada (el filtro nunca coincidía).
   db.pushSubs = db.pushSubs.filter(
-    (sub) => !(sub.userId === req.user.id && (endpoint ? sub.endpoint === endpoint : false)),
+    (sub) => !(sub.userId === req.user.id && (!endpoint || sub.endpoint === endpoint)),
   );
   save();
   res.json({ ok: true, subscriptions: pushSubsOf(req.user.id).length });
