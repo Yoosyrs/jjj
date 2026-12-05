@@ -2,7 +2,9 @@ import React, { useEffect, useRef, useState } from 'react';
 import { api } from '../api.js';
 import { useApp } from '../context.js';
 import { decryptText, encryptText } from '../crypto.js';
-import { formatTime } from '../utils.js';
+import { animClass, animEmoji } from '../animations.js';
+import { fileToDataUrl } from '../media.js';
+import { formatTime, initials } from '../utils.js';
 
 const QUICK = ['💗', '😘', '🥺', '😂', '🥰', '🌙'];
 
@@ -20,19 +22,41 @@ function dayLabel(value) {
   return date.toLocaleDateString('es', { day: 'numeric', month: 'long' });
 }
 
-export default function Chat() {
+async function decodeMessage(item, key) {
+  const raw = await decryptText(key, item.iv, item.ct);
+  if (item.kind === 'photo') {
+    try {
+      const parsed = JSON.parse(raw);
+      if (parsed && typeof parsed === 'object' && parsed.p) {
+        return { text: parsed.t || '', photo: parsed.p, caption: parsed.t || '' };
+      }
+    } catch {
+      /* foto antigua sin envoltorio */
+    }
+    return { text: '', photo: raw, caption: '' };
+  }
+  return { text: raw };
+}
+
+export default function Chat({ onCall }) {
   const { me, partner, pair, cryptoKey, subscribe } = useApp();
   const [messages, setMessages] = useState([]);
   const [draft, setDraft] = useState('');
   const [busy, setBusy] = useState(false);
+  const [uploading, setUploading] = useState(false);
   const [typing, setTyping] = useState('');
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState('');
   const [jump, setJump] = useState(false);
+  const [viewer, setViewer] = useState(null);
   const bodyRef = useRef(null);
   const bottomRef = useRef(null);
   const typingTimer = useRef(null);
   const lastPing = useRef(0);
+  const fileRef = useRef(null);
+
+  const anim = animClass(me?.anim);
+  const floatEmoji = animEmoji(me?.anim);
 
   useEffect(() => {
     let alive = true;
@@ -43,8 +67,9 @@ export default function Chat() {
           list.map(async (item) => ({
             id: item.id,
             mine: item.senderId === me.id,
-            text: await decryptText(cryptoKey, item.iv, item.ct),
             createdAt: item.createdAt,
+            kind: item.kind || 'text',
+            ...(await decodeMessage(item, cryptoKey)),
           })),
         );
         if (alive) setMessages(decoded);
@@ -63,10 +88,13 @@ export default function Chat() {
     if (!subscribe) return undefined;
     return subscribe(async (event, data) => {
       if (event === 'message' && data?.id) {
-        const text = await decryptText(cryptoKey, data.iv, data.ct);
+        const decoded = await decodeMessage({ ...data, kind: data.kind || 'text' }, cryptoKey);
         setMessages((prev) => {
           if (prev.some((item) => item.id === data.id)) return prev;
-          return [...prev, { id: data.id, mine: false, text, createdAt: data.createdAt }];
+          return [
+            ...prev,
+            { id: data.id, mine: false, createdAt: data.createdAt, kind: data.kind || 'text', ...decoded },
+          ];
         });
         setTyping('');
       }
@@ -108,21 +136,49 @@ export default function Chat() {
     const localId = `local-${Date.now()}`;
     setMessages((prev) => [
       ...prev,
-      { id: localId, mine: true, text, createdAt: new Date().toISOString() },
+      { id: localId, mine: true, text, kind: 'text', createdAt: new Date().toISOString() },
     ]);
     try {
       const { iv, ct } = await encryptText(cryptoKey, text);
       const saved = await api('/messages', { method: 'POST', body: { iv, ct } });
       setMessages((prev) =>
-        prev.map((item) =>
-          item.id === localId ? { ...item, id: saved.id, createdAt: saved.createdAt } : item,
-        ),
+        prev.map((item) => (item.id === localId ? { ...item, id: saved.id, createdAt: saved.createdAt } : item)),
       );
     } catch (err) {
       setMessages((prev) => prev.map((item) => (item.id === localId ? { ...item, failed: true } : item)));
       setError(err.message);
     } finally {
       setBusy(false);
+    }
+  }
+
+  async function sendPhoto(event) {
+    const file = event.target.files?.[0];
+    event.target.value = '';
+    if (!file || !partner) return;
+    setUploading(true);
+    setError('');
+    const localId = `local-photo-${Date.now()}`;
+    try {
+      const dataUrl = await fileToDataUrl(file, { max: 1400, quality: 0.84 });
+      setMessages((prev) => [
+        ...prev,
+        { id: localId, mine: true, photo: dataUrl, kind: 'photo', createdAt: new Date().toISOString(), sending: true },
+      ]);
+      const payload = JSON.stringify({ p: dataUrl, t: draft.trim() });
+      const { iv, ct } = await encryptText(cryptoKey, payload);
+      const saved = await api('/messages', { method: 'POST', body: { iv, ct, kind: 'photo' } });
+      setMessages((prev) =>
+        prev.map((item) =>
+          item.id === localId ? { ...item, id: saved.id, sending: false, createdAt: saved.createdAt } : item,
+        ),
+      );
+      setDraft('');
+    } catch (err) {
+      setMessages((prev) => prev.filter((item) => item.id !== localId));
+      setError(err.message);
+    } finally {
+      setUploading(false);
     }
   }
 
@@ -133,14 +189,14 @@ export default function Chat() {
     await sendText(text);
   }
 
-  const pendingInvite = pair.pendingInvite;
+  const pendingInvite = pair?.pendingInvite;
 
   return (
     <div className="chat">
       <header className="chat__head">
         <div className="chat__who">
           <span className="avatar avatar--ring">
-            {partner?.name?.[0]?.toUpperCase() || '💌'}
+            {initials(partner?.name) || '💌'}
             <i className="avatar__pulse" aria-hidden="true" />
           </span>
           <div>
@@ -161,9 +217,41 @@ export default function Chat() {
             </div>
           </div>
         </div>
+        {partner && onCall ? (
+          <div className="row" style={{ gap: 6 }}>
+            <button
+              type="button"
+              className="icon-btn icon-btn--round"
+              onClick={() => onCall({ video: false })}
+              aria-label="Llamar"
+              title="Llamada de voz"
+            >
+              📞
+            </button>
+            <button
+              type="button"
+              className="icon-btn icon-btn--round"
+              onClick={() => onCall({ video: true })}
+              aria-label="Videollamada"
+              title="Videollamada"
+            >
+              📹
+            </button>
+          </div>
+        ) : null}
       </header>
 
-      <div className="chat__body" ref={bodyRef} onScroll={onScroll}>
+      <div className={`chat__body ${anim}`} ref={bodyRef} onScroll={onScroll}>
+        {floatEmoji ? (
+          <div className="chat__float" aria-hidden="true">
+            {Array.from({ length: 6 }).map((_, index) => (
+              <span key={index} style={{ animationDelay: `${index * 1.4}s`, left: `${8 + index * 15}%` }}>
+                {floatEmoji}
+              </span>
+            ))}
+          </div>
+        ) : null}
+
         {loading ? (
           <p className="muted small center">Descifrando vuestros mensajes…</p>
         ) : messages.length === 0 ? (
@@ -181,7 +269,10 @@ export default function Chat() {
         ) : (
           messages.map((message, index) => {
             const previous = messages[index - 1];
+            const next = messages[index + 1];
             const newDay = !previous || dayKey(previous.createdAt) !== dayKey(message.createdAt);
+            const firstOfGroup = newDay || !previous || previous.mine !== message.mine;
+            const lastOfGroup = !next || next.mine !== message.mine || dayKey(next.createdAt) !== dayKey(message.createdAt);
             return (
               <React.Fragment key={message.id}>
                 {newDay ? (
@@ -190,13 +281,37 @@ export default function Chat() {
                   </div>
                 ) : null}
                 <div className={`msg-row ${message.mine ? 'msg-row--mine' : ''}`}>
+                  {!message.mine && lastOfGroup ? (
+                    <span className="msg-row__avatar" aria-hidden="true">
+                      {initials(partner?.name)}
+                    </span>
+                  ) : null}
                   <div
-                    className={`msg ${message.mine ? 'msg--mine' : ''} ${message.failed ? 'msg--failed' : ''}`}
+                    className={[
+                      'msg',
+                      message.mine ? 'msg--mine' : 'msg--theirs',
+                      message.photo ? 'msg--photo' : '',
+                      firstOfGroup ? 'msg--first' : '',
+                      lastOfGroup ? 'msg--last' : '',
+                      message.failed ? 'msg--failed' : '',
+                    ]
+                      .filter(Boolean)
+                      .join(' ')}
                   >
-                    <p className="msg__text">{message.text}</p>
+                    {message.photo ? (
+                      <button
+                        type="button"
+                        className="msg__photo"
+                        onClick={() => setViewer(message.photo)}
+                        aria-label="Ampliar foto"
+                      >
+                        <img src={message.photo} alt={message.caption || 'Foto enviada'} loading="lazy" />
+                      </button>
+                    ) : null}
+                    {message.text ? <p className="msg__text">{message.text}</p> : null}
                     <span className="msg__time">
                       {formatTime(message.createdAt)}
-                      {message.failed ? ' · no enviado' : message.mine ? ' · ✓' : ''}
+                      {message.failed ? ' · no enviado' : message.sending ? ' · enviando…' : message.mine ? ' · ✓✓' : ''}
                     </span>
                   </div>
                 </div>
@@ -206,7 +321,7 @@ export default function Chat() {
         )}
         {typing ? (
           <div className="msg-row">
-            <div className="msg msg--typing" aria-live="polite">
+            <div className="msg msg--theirs msg--typing" aria-live="polite">
               <span className="dot" />
               <span className="dot" />
               <span className="dot" />
@@ -250,6 +365,16 @@ export default function Chat() {
       ) : null}
 
       <form className="composer" onSubmit={send}>
+        <button
+          type="button"
+          className="composer__icon"
+          onClick={() => fileRef.current?.click()}
+          disabled={!partner || uploading}
+          aria-label="Enviar una foto"
+        >
+          {uploading ? '⏳' : '📷'}
+        </button>
+        <input ref={fileRef} type="file" accept="image/*" hidden onChange={sendPhoto} />
         <input
           className="composer__input"
           value={draft}
@@ -268,6 +393,15 @@ export default function Chat() {
           {busy ? '…' : '➤'}
         </button>
       </form>
+
+      {viewer ? (
+        <div className="lightbox" role="dialog" aria-modal="true" onClick={() => setViewer(null)}>
+          <img src={viewer} alt="Foto ampliada" />
+          <button type="button" className="lightbox__close" aria-label="Cerrar">
+            ✕
+          </button>
+        </div>
+      ) : null}
     </div>
   );
 }
