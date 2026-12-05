@@ -4,6 +4,22 @@ import { useApp } from '../context.js';
 import { decryptText, encryptText } from '../crypto.js';
 import { formatTime } from '../utils.js';
 
+const QUICK = ['💗', '😘', '🥺', '😂', '🥰', '🌙'];
+
+function dayKey(value) {
+  return new Date(value).toDateString();
+}
+
+function dayLabel(value) {
+  const date = new Date(value);
+  const today = new Date();
+  const yesterday = new Date();
+  yesterday.setDate(today.getDate() - 1);
+  if (date.toDateString() === today.toDateString()) return 'Hoy';
+  if (date.toDateString() === yesterday.toDateString()) return 'Ayer';
+  return date.toLocaleDateString('es', { day: 'numeric', month: 'long' });
+}
+
 export default function Chat() {
   const { me, partner, pair, cryptoKey, subscribe } = useApp();
   const [messages, setMessages] = useState([]);
@@ -12,6 +28,8 @@ export default function Chat() {
   const [typing, setTyping] = useState('');
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState('');
+  const [jump, setJump] = useState(false);
+  const bodyRef = useRef(null);
   const bottomRef = useRef(null);
   const typingTimer = useRef(null);
   const lastPing = useRef(0);
@@ -66,6 +84,13 @@ export default function Chat() {
 
   useEffect(() => () => clearTimeout(typingTimer.current), []);
 
+  function onScroll() {
+    const node = bodyRef.current;
+    if (!node) return;
+    const distance = node.scrollHeight - node.scrollTop - node.clientHeight;
+    setJump(distance > 180);
+  }
+
   function handleDraft(event) {
     setDraft(event.target.value);
     const now = Date.now();
@@ -75,13 +100,11 @@ export default function Chat() {
     }
   }
 
-  async function send(event) {
-    event.preventDefault();
-    const text = draft.trim();
-    if (!text || busy) return;
+  async function sendText(raw) {
+    const text = String(raw || '').trim();
+    if (!text || busy || !partner) return;
     setBusy(true);
     setError('');
-    setDraft('');
     const localId = `local-${Date.now()}`;
     setMessages((prev) => [
       ...prev,
@@ -103,23 +126,44 @@ export default function Chat() {
     }
   }
 
+  async function send(event) {
+    event.preventDefault();
+    const text = draft;
+    setDraft('');
+    await sendText(text);
+  }
+
   const pendingInvite = pair.pendingInvite;
 
   return (
     <div className="chat">
       <header className="chat__head">
         <div className="chat__who">
-          <span className="avatar">{partner?.name?.[0]?.toUpperCase() || '💌'}</span>
+          <span className="avatar avatar--ring">
+            {partner?.name?.[0]?.toUpperCase() || '💌'}
+            <i className="avatar__pulse" aria-hidden="true" />
+          </span>
           <div>
             <div className="chat__name">{partner?.name || 'Esperando a tu pareja'}</div>
-            <div className="tiny muted">
-              {typing ? 'escribiendo…' : '🔐 cifrado de extremo a extremo'}
+            <div className={`tiny chat__status ${typing ? 'chat__status--typing' : ''}`}>
+              {typing ? (
+                <>
+                  escribiendo
+                  <span className="typing-dots" aria-hidden="true">
+                    <i />
+                    <i />
+                    <i />
+                  </span>
+                </>
+              ) : (
+                <>🔐 cifrado de extremo a extremo</>
+              )}
             </div>
           </div>
         </div>
       </header>
 
-      <div className="chat__body">
+      <div className="chat__body" ref={bodyRef} onScroll={onScroll}>
         {loading ? (
           <p className="muted small center">Descifrando vuestros mensajes…</p>
         ) : messages.length === 0 ? (
@@ -137,20 +181,26 @@ export default function Chat() {
         ) : (
           messages.map((message, index) => {
             const previous = messages[index - 1];
-            const gap = !previous || previous.mine !== message.mine;
+            const newDay = !previous || dayKey(previous.createdAt) !== dayKey(message.createdAt);
             return (
-              <div key={message.id} className={`msg-row ${message.mine ? 'msg-row--mine' : ''}`}>
-                <div
-                  className={`msg ${message.mine ? 'msg--mine' : ''} ${message.failed ? 'msg--failed' : ''}`}
-                >
-                  <p className="msg__text">{message.text}</p>
-                  <span className="msg__time">
-                    {formatTime(message.createdAt)}
-                    {message.failed ? ' · no enviado' : ''}
-                  </span>
+              <React.Fragment key={message.id}>
+                {newDay ? (
+                  <div className="msg-day">
+                    <span>{dayLabel(message.createdAt)}</span>
+                  </div>
+                ) : null}
+                <div className={`msg-row ${message.mine ? 'msg-row--mine' : ''}`}>
+                  <div
+                    className={`msg ${message.mine ? 'msg--mine' : ''} ${message.failed ? 'msg--failed' : ''}`}
+                  >
+                    <p className="msg__text">{message.text}</p>
+                    <span className="msg__time">
+                      {formatTime(message.createdAt)}
+                      {message.failed ? ' · no enviado' : message.mine ? ' · ✓' : ''}
+                    </span>
+                  </div>
                 </div>
-                {gap ? null : <span className="sr-only">.</span>}
-              </div>
+              </React.Fragment>
             );
           })
         )}
@@ -166,9 +216,36 @@ export default function Chat() {
         <div ref={bottomRef} />
       </div>
 
+      {jump ? (
+        <button
+          type="button"
+          className="chat__jump"
+          onClick={() => bottomRef.current?.scrollIntoView({ behavior: 'smooth' })}
+          aria-label="Ir al último mensaje"
+        >
+          ↓
+        </button>
+      ) : null}
+
       {error ? (
         <div className="alert" style={{ margin: '0 16px 8px' }}>
           {error}
+        </div>
+      ) : null}
+
+      {partner ? (
+        <div className="quick-emoji">
+          {QUICK.map((emoji) => (
+            <button
+              key={emoji}
+              type="button"
+              className="quick-emoji__btn"
+              onClick={() => sendText(emoji)}
+              aria-label={`Enviar ${emoji}`}
+            >
+              {emoji}
+            </button>
+          ))}
         </div>
       ) : null}
 
