@@ -1,7 +1,8 @@
-import React, { useEffect, useMemo, useState } from 'react';
+import React, { useEffect, useMemo, useRef, useState } from 'react';
 import { api } from '../api.js';
 import { useApp } from '../context.js';
 import { decryptText, encryptText } from '../crypto.js';
+import { FRAMES, fileToDataUrl, frameClass } from '../media.js';
 import { formatDate } from '../utils.js';
 
 const ICONS = ['💞', '🌙', '🎶', '✈️', '🎁', '🍕', '🌅', '😍', '🏖️', '📸', '🎬', '🌹'];
@@ -14,10 +15,11 @@ export default function Memories() {
   const { me, partner, cryptoKey, subscribe } = useApp();
   const [items, setItems] = useState([]);
   const [loading, setLoading] = useState(true);
-  const [form, setForm] = useState({ title: '', note: '', date: '', icon: '💞' });
+  const [form, setForm] = useState({ title: '', note: '', date: '', icon: '💞', photo: null, frame: 'amor' });
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState('');
   const [showForm, setShowForm] = useState(false);
+  const photoRef = useRef(null);
 
   useEffect(() => {
     let alive = true;
@@ -32,6 +34,8 @@ export default function Memories() {
             mine: item.authorId === me.id,
             title: await decryptText(cryptoKey, item.iv, item.ct),
             note: item.noteIv ? await decryptText(cryptoKey, item.noteIv, item.noteCt) : '',
+            photo: item.photoIv ? await decryptText(cryptoKey, item.photoIv, item.photoCt) : null,
+            frame: item.frame || null,
           })),
         );
         if (alive) setItems(decoded);
@@ -57,6 +61,8 @@ export default function Memories() {
         mine: false,
         title: await decryptText(cryptoKey, data.iv, data.ct),
         note: data.noteIv ? await decryptText(cryptoKey, data.noteIv, data.noteCt) : '',
+        photo: data.photoIv ? await decryptText(cryptoKey, data.photoIv, data.photoCt) : null,
+        frame: data.frame || null,
       };
       setItems((prev) => (prev.some((item) => item.id === decoded.id) ? prev : [decoded, ...prev]));
     });
@@ -72,6 +78,7 @@ export default function Memories() {
       const encryptedTitle = await encryptText(cryptoKey, title);
       const note = form.note.trim();
       const encryptedNote = note ? await encryptText(cryptoKey, note) : null;
+      const encryptedPhoto = form.photo ? await encryptText(cryptoKey, form.photo) : null;
       const saved = await api('/memories', {
         method: 'POST',
         body: {
@@ -81,18 +88,42 @@ export default function Memories() {
           ct: encryptedTitle.ct,
           noteIv: encryptedNote?.iv,
           noteCt: encryptedNote?.ct,
+          photoIv: encryptedPhoto?.iv,
+          photoCt: encryptedPhoto?.ct,
+          frame: encryptedPhoto ? form.frame : null,
         },
       });
       setItems((prev) => [
-        { id: saved.id, icon: saved.icon, date: saved.date, mine: true, title, note },
+        {
+          id: saved.id,
+          icon: saved.icon,
+          date: saved.date,
+          mine: true,
+          title,
+          note,
+          photo: form.photo,
+          frame: form.frame,
+        },
         ...prev,
       ]);
-      setForm({ title: '', note: '', date: '', icon: '💞' });
+      setForm({ title: '', note: '', date: '', icon: '💞', photo: null, frame: 'amor' });
       setShowForm(false);
     } catch (err) {
       setError(err.message);
     } finally {
       setBusy(false);
+    }
+  }
+
+  async function pickPhoto(event) {
+    const file = event.target.files?.[0];
+    event.target.value = '';
+    if (!file) return;
+    try {
+      const dataUrl = await fileToDataUrl(file, { max: 1200, quality: 0.82 });
+      setForm((prev) => ({ ...prev, photo: dataUrl }));
+    } catch (err) {
+      setError(err.message);
     }
   }
 
@@ -182,6 +213,48 @@ export default function Memories() {
               maxLength={1000}
             />
           </label>
+
+          <div className="field">
+            <span>Foto (opcional)</span>
+            <div className="row" style={{ gap: 10 }}>
+              <button type="button" className="btn btn--ghost btn--sm" onClick={() => photoRef.current?.click()}>
+                📷 {form.photo ? 'Cambiar foto' : 'Añadir foto'}
+              </button>
+              {form.photo ? (
+                <button
+                  type="button"
+                  className="link-btn"
+                  onClick={() => setForm((prev) => ({ ...prev, photo: null }))}
+                >
+                  Quitar
+                </button>
+              ) : null}
+            </div>
+            <input ref={photoRef} type="file" accept="image/*" className="sr-only" onChange={pickPhoto} />
+          </div>
+
+          {form.photo ? (
+            <>
+              <div className="frame-grid" role="radiogroup" aria-label="Marco de la foto">
+                {FRAMES.map((item) => (
+                  <button
+                    key={item.id}
+                    type="button"
+                    role="radio"
+                    aria-checked={form.frame === item.id}
+                    className={`frame-chip ${form.frame === item.id ? 'frame-chip--active' : ''}`}
+                    onClick={() => setForm((prev) => ({ ...prev, frame: item.id }))}
+                  >
+                    <span aria-hidden="true">{item.emoji}</span>
+                    {item.name}
+                  </button>
+                ))}
+              </div>
+              <div className={`memory__photo memory__photo--preview ${frameClass(form.frame)}`}>
+                <img src={form.photo} alt="Vista previa" />
+              </div>
+            </>
+          ) : null}
           {error ? <div className="alert">{error}</div> : null}
           <button className="btn btn--primary btn--block" type="submit" disabled={busy || !form.title.trim()}>
             {busy ? 'Cifrando…' : 'Guardar cifrado'}
@@ -234,6 +307,11 @@ export default function Memories() {
                           </button>
                         ) : null}
                       </div>
+                      {item.photo ? (
+                        <div className={`memory__photo ${frameClass(item.frame)}`}>
+                          <img src={item.photo} alt={item.title} loading="lazy" />
+                        </div>
+                      ) : null}
                       {item.note ? (
                         <p className="small" style={{ marginTop: 10 }}>
                           {item.note}
