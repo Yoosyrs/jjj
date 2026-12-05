@@ -1,5 +1,6 @@
 /* Diagnóstico temporal: recorre todas las pantallas con dos usuarios emparejados. */
-import { chromium } from '/opt/appjet/browser/node_modules/playwright/index.js';
+import pw from '/opt/appjet/browser/node_modules/playwright/index.js';
+const { chromium } = pw;
 
 const BASE = process.env.BASE || 'http://127.0.0.1:3100';
 const out = { steps: [], consoleErrors: [], badResponses: [], tabs: [] };
