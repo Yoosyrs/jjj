@@ -8,6 +8,7 @@ import { THEMES } from '../themes.js';
 import { TONES, playTone } from '../sound.js';
 import { ANIMS } from '../animations.js';
 import { compressImage } from '../wallpaper.js';
+import { shareInvite, copyInvite, whatsappInviteUrl, whatsappAskUrl, buildPairLink } from '../share.js';
 import {
   pushSupported,
   pushStatus,
@@ -75,6 +76,7 @@ export default function Settings({ onGoTo }) {
   const [anim, setAnim] = useState(me.anim || 'suave');
   const [codeNote, setCodeNote] = useState('');
   const [codeBusy, setCodeBusy] = useState(false);
+  const [linkNote, setLinkNote] = useState('');
   const fileInput = useRef(null);
 
   const cityOptions = useMemo(() => CITIES.map((city) => `${city.name}, ${city.country}`), []);
@@ -209,21 +211,44 @@ export default function Settings({ onGoTo }) {
   }
 
   async function requestCode() {
-    setCodeBusy(true);
-    setCodeNote('');
     setError('');
+    setCodeNote('');
+    const partnerName = partner?.name || '';
+    if (!partner) {
+      setCodeNote('Aún no estáis vinculados: te abrimos WhatsApp para que le pidas el enlace o el código.');
+      window.open(whatsappAskUrl(''), '_blank', 'noopener');
+      return;
+    }
+    setCodeBusy(true);
     try {
       const result = await api('/pair/request-code', { method: 'POST' });
-      setCodeNote(
-        result.sent > 0
-          ? `Le hemos avisado a ${result.partnerName}. En cuanto lo vea, te lo manda.`
-          : `Aviso enviado a ${result.partnerName} dentro de la app. Si no lo ve, pídeselo por donde habléis.`,
-      );
+      if (result.sent > 0) {
+        setCodeNote(`Le hemos avisado a ${result.partnerName}. En cuanto lo vea, te lo manda.`);
+      } else {
+        setCodeNote(`Aviso enviado a ${result.partnerName} dentro de la app. Si no lo ve, te abrimos WhatsApp.`);
+        window.open(whatsappAskUrl(result.partnerName), '_blank', 'noopener');
+      }
     } catch (err) {
-      setError(err.message);
+      setCodeNote(`No pudimos avisar por la app. Te abrimos WhatsApp para pedírselo a ${partnerName || 'tu pareja'}.`);
+      window.open(whatsappAskUrl(partnerName), '_blank', 'noopener');
     } finally {
       setCodeBusy(false);
     }
+  }
+
+  async function shareLink() {
+    if (!code) return;
+    setLinkNote('');
+    const result = await shareInvite(code);
+    if (result === 'copied') setLinkNote('Enlace copiado. Pégalo donde habléis con tu pareja. 💞');
+    else if (result === 'shared') setLinkNote('Enlace compartido. 💞');
+    else if (result === 'failed') setLinkNote('No se pudo compartir. Copia el enlace de abajo a mano.');
+  }
+
+  async function copyLink() {
+    if (!code) return;
+    const result = await copyInvite(code);
+    setLinkNote(result === 'copied' ? 'Enlace copiado. 💞' : 'Copia el enlace de abajo a mano.');
   }
 
   async function pickWallpaper(event) {
@@ -543,6 +568,34 @@ export default function Settings({ onGoTo }) {
           <p className="tiny muted" style={{ marginTop: 10 }}>
             Guárdalo en un lugar seguro y no lo compartas con nadie más que con tu pareja.
           </p>
+        </section>
+      ) : null}
+
+      {code ? (
+        <section className="card card--glow">
+          <p className="card__title">Código y enlace para invitar</p>
+          <p className="small muted">
+            Lo más fácil: mándale el <b>enlace de invitación</b>. Al abrirlo, su móvil entra ya vinculado y con el
+            código puesto, sin escribirlo a mano.
+          </p>
+          <div className="share-grid">
+            <button type="button" className="btn btn--primary btn--sm" onClick={shareLink}>
+              🔗 Compartir enlace
+            </button>
+            <button type="button" className="btn btn--ghost btn--sm" onClick={copyLink}>
+              📋 Copiar enlace
+            </button>
+            <a
+              className="btn btn--ghost btn--sm"
+              href={whatsappInviteUrl(code)}
+              target="_blank"
+              rel="noopener noreferrer"
+            >
+              💬 Enviar por WhatsApp
+            </a>
+          </div>
+          <p className="link-preview">{buildPairLink(code)}</p>
+          {linkNote ? <p className="tiny muted">{linkNote}</p> : null}
         </section>
       ) : null}
 
