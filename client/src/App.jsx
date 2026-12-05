@@ -174,6 +174,11 @@ export default function App() {
   const [incoming, setIncoming] = useState(null);
   const soundRef = useRef('campanilla');
 
+  const subscribe = useCallback((fn) => {
+    listeners.current.add(fn);
+    return () => listeners.current.delete(fn);
+  }, []);
+
   useEffect(() => {
     soundRef.current = state?.user?.sound || 'campanilla';
   }, [state?.user?.sound]);
@@ -288,11 +293,6 @@ export default function App() {
     const timer = setTimeout(() => setToasts((list) => list.slice(1)), 5200);
     return () => clearTimeout(timer);
   }, [toasts]);
-
-  const subscribe = useCallback((fn) => {
-    listeners.current.add(fn);
-    return () => listeners.current.delete(fn);
-  }, []);
 
   const setTheme = useCallback(
     async (id) => {
