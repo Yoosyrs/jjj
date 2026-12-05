@@ -35,6 +35,7 @@ const TABS = [
 ];
 
 const EXTRA_TABS = ['goals', 'diary', 'anniversaries', 'photos', 'calls', 'help', 'users', 'join'];
+const TAB_KEY = 'entredos:tab';
 const VALID_TABS = new Set([...TABS.map((tab) => tab.id), ...EXTRA_TABS]);
 
 function Splash() {
@@ -70,10 +71,31 @@ export default function App() {
   const [state, setState] = useState(null);
   const [cryptoKey, setCryptoKey] = useState(null);
   const [code, setCode] = useState(null);
-  const [tab, setTab] = useState(() => {
+  const [tab, setTabState] = useState(() => {
     const fromUrl = new URLSearchParams(window.location.search).get('tab');
-    return VALID_TABS.has(fromUrl) ? fromUrl : 'home';
+    if (VALID_TABS.has(fromUrl)) return fromUrl;
+    try {
+      const saved = window.localStorage.getItem(TAB_KEY);
+      if (VALID_TABS.has(saved)) return saved;
+    } catch {
+      /* almacenamiento no disponible */
+    }
+    return 'home';
   });
+  // Recuerda la sección abierta: al recargar o volver a la app sigues donde estabas.
+  const setTab = useCallback((next) => {
+    if (!VALID_TABS.has(next)) return;
+    setTabState(next);
+    try {
+      window.localStorage.setItem(TAB_KEY, next);
+      const url = new URL(window.location.href);
+      if (next === 'home') url.searchParams.delete('tab');
+      else url.searchParams.set('tab', next);
+      window.history.replaceState({}, '', url);
+    } catch {
+      /* almacenamiento no disponible */
+    }
+  }, []);
   const [error, setError] = useState('');
   const [sessionNotice, setSessionNotice] = useState('');
   const [theme, setThemeState] = useState(DEFAULT_THEME);
