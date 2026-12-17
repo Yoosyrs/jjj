@@ -1291,3 +1291,174 @@
   background: linear-gradient(135deg, #ff9dc0, #b48bff);
   color: #2a0d1c;
 }
+
+/* --- Stickers personalizados --- */
+.composer__icon--on {
+  background: linear-gradient(135deg, rgba(255, 95, 158, 0.9), rgba(180, 139, 255, 0.9));
+  color: #2a0d1c;
+}
+
+.sticker-panel {
+  margin: 0 14px 10px;
+  padding: 12px;
+  border-radius: var(--radius-sm, 16px);
+  background: var(--card-strong, rgba(255, 255, 255, 0.1));
+  border: 1px solid var(--line, rgba(255, 255, 255, 0.11));
+  max-height: 46vh;
+  overflow-y: auto;
+  animation: pop-in 0.22s var(--ease, ease) both;
+}
+
+.sticker-panel__head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  margin-bottom: 10px;
+  color: var(--ink, #fff8fc);
+}
+
+.sticker-grid {
+  display: grid;
+  grid-template-columns: repeat(3, minmax(0, 1fr));
+  gap: 8px;
+  margin-bottom: 10px;
+}
+
+.sticker-chip {
+  position: relative;
+}
+
+.sticker-chip__send {
+  width: 100%;
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  justify-content: center;
+  gap: 2px;
+  min-height: 76px;
+  padding: 8px 4px;
+  border: none;
+  border-radius: 14px;
+  background: #ffd9e6;
+  cursor: pointer;
+  transition: transform 0.15s var(--ease, ease);
+}
+
+.sticker-chip__send:active {
+  transform: scale(0.94);
+}
+
+.sticker-chip__send:disabled {
+  opacity: 0.5;
+  cursor: not-allowed;
+}
+
+.sticker-chip__emoji {
+  font-size: 30px;
+  line-height: 1.1;
+}
+
+.sticker-chip__label {
+  font-size: 11px;
+  font-weight: 700;
+  color: #5d2238;
+  text-align: center;
+  word-break: break-word;
+  line-height: 1.15;
+}
+
+.sticker-chip__del {
+  position: absolute;
+  top: -6px;
+  right: -6px;
+  width: 20px;
+  height: 20px;
+  border-radius: 50%;
+  border: none;
+  background: #ff5f9e;
+  color: #fff;
+  font-size: 11px;
+  line-height: 1;
+  cursor: pointer;
+}
+
+.sticker-form {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  padding-top: 10px;
+  border-top: 1px dashed var(--line, rgba(255, 255, 255, 0.11));
+}
+
+.sticker-form__row {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  flex-wrap: wrap;
+}
+
+.sticker-form__emoji {
+  width: 58px;
+  text-align: center;
+  font-size: 22px;
+  padding: 6px;
+  border-radius: 12px;
+  border: 1px solid var(--line, rgba(255, 255, 255, 0.11));
+  background: rgba(255, 255, 255, 0.08);
+  color: var(--ink, #fff8fc);
+}
+
+.sticker-form__text {
+  flex: 1;
+  min-width: 130px;
+  padding: 9px 11px;
+  border-radius: 12px;
+  border: 1px solid var(--line, rgba(255, 255, 255, 0.11));
+  background: rgba(255, 255, 255, 0.08);
+  color: var(--ink, #fff8fc);
+}
+
+.sticker-color {
+  width: 26px;
+  height: 26px;
+  border-radius: 50%;
+  border: 2px solid transparent;
+  cursor: pointer;
+}
+
+.sticker-color--active {
+  border-color: var(--ink, #fff8fc);
+  transform: scale(1.1);
+}
+
+.sticker-emoji-opt {
+  border: none;
+  background: rgba(255, 255, 255, 0.1);
+  border-radius: 10px;
+  padding: 4px 6px;
+  font-size: 18px;
+  line-height: 1;
+  cursor: pointer;
+}
+
+.msg__sticker {
+  display: inline-flex;
+  flex-direction: column;
+  align-items: center;
+  gap: 2px;
+  padding: 8px 12px;
+  border-radius: 16px;
+  background: #ffd9e6;
+}
+
+.msg__sticker-emoji {
+  font-size: 46px;
+  line-height: 1.05;
+}
+
+.msg__sticker-label {
+  font-size: 12px;
+  font-weight: 700;
+  color: #5d2238;
+}
